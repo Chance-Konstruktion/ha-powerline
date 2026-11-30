@@ -50,6 +50,20 @@ REPLY_OK = "00000"
 TOKEN_HEAD = ["00007", "00004", "00000"]
 DEFAULT_TIMEOUT = 5.0
 
+# The request headers of the sequence that was tested on a real WPA4220 V5
+# (tarokker): Referer plus a browser User-Agent. Python sends no User-Agent
+# by default, so it is set explicitly to match.
+USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36"
+)
+
+# The three requests of the conversation, named in every error so a report
+# says which one failed.
+STEP_TOKEN = "token request (code=7&asyn=1)"
+STEP_LOGIN = "login (code=7&asyn=0)"
+STEP_REBOOT = "reboot request (code=6&asyn=1)"
+
 # Stages a failure can come from -- the button and the options flow map them
 # to user-facing messages. The password never appears in any of them.
 STAGE_HOST = "host"
@@ -149,19 +163,21 @@ def normalize_host(host: str) -> str:
     return value
 
 
-def _post(host: str, query: str, timeout: float) -> str:
+def _post(host: str, query: str, timeout: float, step: str) -> str:
     """POST an empty body to ``http://host/<query>`` and return the body text.
 
-    Raises ``WebError`` with a precise stage for every failure.
+    Raises ``WebError`` with a precise stage for every failure; its detail
+    starts with ``step``, the name of the request that failed.
     """
     name, _, port = host.partition(":")
     conn = http.client.HTTPConnection(name, int(port) if port else 80, timeout=timeout)
     try:
         return _exchange(conn, host, query)
-    except WebError:
-        raise
+    except WebError as err:
+        raise WebError(err.stage, f"{step}: {err.detail}", status=err.status) from None
     except (OSError, http.client.HTTPException) as err:
-        raise _transport_error(err) from err
+        plain = _transport_error(err)
+        raise WebError(plain.stage, f"{step}: {plain.detail}") from err
     finally:
         conn.close()
 
@@ -173,6 +189,7 @@ def _exchange(conn: http.client.HTTPConnection, host: str, query: str) -> str:
         body=b"",
         headers={
             "Referer": f"http://{host}/",
+            "User-Agent": USER_AGENT,
             "Content-Length": "0",
         },
     )
@@ -183,6 +200,11 @@ def _exchange(conn: http.client.HTTPConnection, host: str, query: str) -> str:
         location = resp.getheader("Location")
         if location:
             detail += f", redirect to {location[:80]}"
+        # On 401 the server names the login scheme it expects (Basic, Digest
+        # with its realm, ...) -- exactly what a different firmware needs.
+        challenge = resp.getheader("WWW-Authenticate")
+        if challenge:
+            detail += f", expects {challenge[:80]}"
         raise WebError(STAGE_HTTP, detail, status=resp.status)
     return body.decode("utf-8", errors="replace")
 
@@ -202,14 +224,14 @@ def _session_query(code: int, asyn: int, session_id: str) -> str:
 def login(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> str:
     """Log in and return the session id. Raises ``WebError`` on any failure."""
     host = normalize_host(host)
-    tokens = _lines(_post(host, "?code=7&asyn=1", timeout))
+    tokens = _lines(_post(host, "?code=7&asyn=1", timeout, STEP_TOKEN))
     if len(tokens) < 5 or tokens[:3] != TOKEN_HEAD or not tokens[4]:
-        raise WebError(STAGE_TOKEN, _shape(tokens))
+        raise WebError(STAGE_TOKEN, f"{STEP_TOKEN}: {_shape(tokens)}")
     nonce, dictionary = tokens[3], tokens[4]
     session_id = security_encode(nonce, org_auth_pwd(password), dictionary)
-    reply = _lines(_post(host, _session_query(7, 0, session_id), timeout))
+    reply = _lines(_post(host, _session_query(7, 0, session_id), timeout, STEP_LOGIN))
     if reply != [REPLY_OK]:
-        raise WebError(STAGE_LOGIN, f"password rejected ({_shape(reply)})")
+        raise WebError(STAGE_LOGIN, f"{STEP_LOGIN}: password rejected ({_shape(reply)})")
     return session_id
 
 
@@ -223,7 +245,7 @@ def reboot(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> None:
     session_id = login(host, password, timeout)
     host = normalize_host(host)
     try:
-        reply = _lines(_post(host, _session_query(6, 1, session_id), timeout))
+        reply = _lines(_post(host, _session_query(6, 1, session_id), timeout, STEP_REBOOT))
     except WebError as err:
         if err.stage == STAGE_HTTP:
             raise
@@ -233,4 +255,4 @@ def reboot(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> None:
             f"no reply, the adapter may already be restarting ({err.detail})",
         ) from err
     if reply != [REPLY_OK]:
-        raise WebError(STAGE_REBOOT, f"reboot refused ({_shape(reply)})")
+        raise WebError(STAGE_REBOOT, f"{STEP_REBOOT}: reboot refused ({_shape(reply)})")

@@ -117,12 +117,15 @@ def test_normalize_host_rejects_urls_and_junk(raw):
 class FakeWpa:
     """Answers like a TL-WPA4220 V5 web interface."""
 
-    def __init__(self, password=PASSWORD, token_reply=None, reboot_reply="00000"):
+    def __init__(self, password=PASSWORD, token_reply=None, reboot_reply="00000",
+                 login_status=200):
         self.password = password
         self.token_reply = token_reply
         self.reboot_reply = reboot_reply
+        self.login_status = login_status
         self.reboots = 0
         self.requests = []
+        self.headers = []
         self.session = web.security_encode(
             NONCE, web.org_auth_pwd(password), DICTIONARY
         )
@@ -131,10 +134,17 @@ class FakeWpa:
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):  # noqa: N802 - http.server naming
                 fake.requests.append(self.path)
+                fake.headers.append(dict(self.headers))
                 query = parse_qs(urlparse(self.path).query)
                 code = query.get("code", [""])[0]
                 asyn = query.get("asyn", [""])[0]
                 sid = query.get("id", [""])[0]
+                if code == "7" and asyn == "0" and fake.login_status != 200:
+                    self.send_response(fake.login_status)
+                    self.send_header("WWW-Authenticate", 'Basic realm="TL-WPA4220"')
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if code == "7" and asyn == "1":
                     body = fake.token_reply or "\r\n".join(
                         ["00007", "00004", "00000", NONCE, DICTIONARY, "0"]
@@ -288,6 +298,46 @@ def test_non_200_answer_names_the_http_status(status):
         assert f"HTTP {status}" in err.value.detail
     finally:
         srv.close()
+
+
+def test_requests_carry_the_headers_of_the_tested_sequence(wpa):
+    web.reboot(wpa.host, PASSWORD, timeout=2)
+    assert len(wpa.headers) == 3
+    for headers in wpa.headers:
+        assert headers["User-Agent"] == web.USER_AGENT
+        assert headers["Referer"] == f"http://{wpa.host}/"
+
+
+def test_http_error_on_the_first_request_names_the_token_step():
+    srv = _Status(401)
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.check_login(srv.host, PASSWORD, timeout=2)
+        assert err.value.stage == web.STAGE_HTTP
+        assert err.value.detail.startswith(web.STEP_TOKEN + ": HTTP 401")
+    finally:
+        srv.close()
+
+
+def test_http_401_on_login_names_the_step_and_the_expected_scheme():
+    fake = FakeWpa(login_status=401)
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.check_login(fake.host, PASSWORD, timeout=2)
+        assert err.value.stage == web.STAGE_HTTP
+        assert err.value.status == 401
+        assert err.value.detail.startswith(web.STEP_LOGIN + ": HTTP 401")
+        assert 'expects Basic realm="TL-WPA4220"' in err.value.detail
+        assert PASSWORD not in str(err.value)
+        assert fake.reboots == 0
+    finally:
+        fake.close()
+
+
+def test_transport_errors_name_the_step_too():
+    with pytest.raises(web.WebError) as err:
+        web.check_login("127.0.0.1:9", PASSWORD, timeout=5)
+    assert err.value.detail.startswith(web.STEP_TOKEN + ": ")
 
 
 def test_redirect_names_its_target():
