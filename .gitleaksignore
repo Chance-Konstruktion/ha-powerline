@@ -1,0 +1,6 @@
+# Fehlalarm der Geheimnis-Suche (gitleaks), einzeln per Fingerabdruck freigegeben.
+# AUTH_KEY in tplink_web.py ist TP-Links fester Wert aus der Login-Seite jedes
+# Adapters (orgAuthPwd), auf allen Geraeten gleich und oeffentlich -- kein
+# Zugangsdatum. Der Commit 3430f10 ist der erste Stand von GitHub #123, bevor
+# die Zeile ihr gitleaks:allow bekam.
+3430f1061eeaa2612a330c5819ade0e4cdbcc145:custom_components/powerline/tplink_web.py:generic-api-key:38
