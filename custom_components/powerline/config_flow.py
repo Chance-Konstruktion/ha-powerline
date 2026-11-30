@@ -26,6 +26,12 @@ from .const import (
     CONF_SCAN_INTERVAL,
     CONF_SIDEBAR_PANEL,
     CONF_TOPOLOGY_ALERTS,
+    CONF_WEB_ACCESS,
+    CONF_WEB_ACCESS_SETUP,
+    CONF_WEB_ADAPTER,
+    CONF_WEB_HOST,
+    CONF_WEB_PASSWORD,
+    CONF_WEB_REMOVE,
     DEFAULT_SPATIAL_HUB,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SIDEBAR_PANEL,
@@ -35,7 +41,10 @@ from .const import (
     INTERFACE_PROBE,
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
+    get_mac,
+    normalize_mac,
 )
+from . import tplink_web
 from .homeplug import HomeplugAV, find_interface, is_available, list_interfaces
 from .remote import ProbeError, RemoteHomeplug, normalize_probe_url
 
@@ -195,15 +204,76 @@ class TpLinkPowerlineConfigFlow(ConfigFlow, domain=DOMAIN):
         return TpLinkPowerlineOptionsFlow()
 
 
+def web_access_entries(options: dict[str, Any]) -> list[dict[str, str]]:
+    """The configured web-access targets, cleaned (#123)."""
+    entries = []
+    for item in options.get(CONF_WEB_ACCESS, []) or []:
+        if not isinstance(item, dict):
+            continue
+        mac = normalize_mac(str(item.get("mac", "")))
+        host = str(item.get(CONF_WEB_HOST, ""))
+        if mac and host:
+            entries.append({
+                "mac": mac,
+                CONF_WEB_HOST: host,
+                CONF_WEB_PASSWORD: str(item.get(CONF_WEB_PASSWORD, "")),
+            })
+    return entries
+
+
+# Options-flow error for each stage of the login check.
+_WEB_ERRORS = {
+    tplink_web.STAGE_HOST: "web_invalid_host",
+    tplink_web.STAGE_CONNECT: "web_unreachable",
+    tplink_web.STAGE_TOKEN: "web_unsupported",
+    tplink_web.STAGE_LOGIN: "web_login_failed",
+}
+
+
 class TpLinkPowerlineOptionsFlow(OptionsFlow):
     """Handle Powerline Network options."""
+
+    def __init__(self) -> None:
+        self._pending: dict[str, Any] = {}
+
+    def _known_adapters(self) -> dict[str, str]:
+        """MAC -> label for the adapters this entry knows."""
+        devices: list[Any] = list(self.config_entry.data.get("devices", []) or [])
+        hass = getattr(self, "hass", None)
+        coordinator = None
+        if hass is not None:
+            coordinator = getattr(hass, "data", {}).get(DOMAIN, {}).get(
+                getattr(self.config_entry, "entry_id", None)
+            )
+        if coordinator is not None:
+            devices.extend(getattr(coordinator, "devices", {}).values())
+        adapters: dict[str, str] = {}
+        for dev in devices:
+            if not isinstance(dev, dict):
+                continue
+            mac = get_mac(dev)
+            if not mac:
+                continue
+            model = str(dev.get("model") or "").strip()
+            adapters[mac] = f"{mac} ({model})" if model else mac
+        for item in web_access_entries(self.config_entry.options):
+            adapters.setdefault(item["mac"], item["mac"])
+        return dict(sorted(adapters.items()))
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the integration options."""
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            data = dict(user_input)
+            setup = bool(data.pop(CONF_WEB_ACCESS_SETUP, False))
+            # The web-access list lives in the options too; keep it when
+            # only the general options are saved.
+            data[CONF_WEB_ACCESS] = web_access_entries(self.config_entry.options)
+            if setup:
+                self._pending = data
+                return await self.async_step_web_access()
+            return self.async_create_entry(title="", data=data)
 
         current_interval = int(
             self.config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
@@ -245,6 +315,77 @@ class TpLinkPowerlineOptionsFlow(OptionsFlow):
                             domain="sensor", device_class="power", multiple=True
                         )
                     ),
+                    vol.Optional(CONF_WEB_ACCESS_SETUP, default=False): bool,
                 }
             ),
+        )
+
+    async def async_step_web_access(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Optional: web access for one TP-Link Wi-Fi adapter (#123).
+
+        The login is checked before anything is stored. The check only logs
+        in -- it never reboots or changes the unit.
+        """
+        errors: dict[str, str] = {}
+        entries = web_access_entries(self.config_entry.options)
+        adapters = self._known_adapters()
+        if not adapters:
+            # Nothing to attach web access to -- save the general options.
+            return self.async_create_entry(
+                title="", data={**self._pending, CONF_WEB_ACCESS: entries}
+            )
+
+        if user_input is not None:
+            mac = normalize_mac(str(user_input.get(CONF_WEB_ADAPTER, "")))
+            others = [e for e in entries if e["mac"] != mac]
+            if user_input.get(CONF_WEB_REMOVE):
+                return self.async_create_entry(
+                    title="", data={**self._pending, CONF_WEB_ACCESS: others}
+                )
+            previous = next((e for e in entries if e["mac"] == mac), None)
+            password = str(user_input.get(CONF_WEB_PASSWORD) or "")
+            if not password and previous is not None:
+                password = previous[CONF_WEB_PASSWORD]  # empty field = keep
+            try:
+                host = tplink_web.normalize_host(
+                    str(user_input.get(CONF_WEB_HOST, ""))
+                )
+                await self.hass.async_add_executor_job(
+                    tplink_web.check_login, host, password
+                )
+            except tplink_web.WebError as err:
+                errors["base"] = _WEB_ERRORS.get(err.stage, "web_unreachable")
+                _LOGGER.debug("Web access check for %s failed at %s", mac, err.stage)
+            else:
+                others.append(
+                    {"mac": mac, CONF_WEB_HOST: host, CONF_WEB_PASSWORD: password}
+                )
+                return self.async_create_entry(
+                    title="", data={**self._pending, CONF_WEB_ACCESS: others}
+                )
+
+        default_mac = next(iter(adapters), "")
+        current = next((e for e in entries if e["mac"] == default_mac), None)
+        return self.async_show_form(
+            step_id="web_access",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_WEB_ADAPTER, default=default_mac): vol.In(
+                        adapters
+                    ),
+                    vol.Required(
+                        CONF_WEB_HOST,
+                        default=current[CONF_WEB_HOST] if current else "",
+                    ): str,
+                    vol.Optional(CONF_WEB_PASSWORD, default=""): selector.TextSelector(
+                        selector.TextSelectorConfig(
+                            type=selector.TextSelectorType.PASSWORD
+                        )
+                    ),
+                    vol.Optional(CONF_WEB_REMOVE, default=False): bool,
+                }
+            ),
+            errors=errors,
         )

@@ -4,6 +4,15 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 
 ## [Unreleased]
 
+### Added
+- **Neustart über die Weboberfläche für TP-Link-WLAN-Adapter (experimentell).**
+  In den Optionen lässt sich einem Adapter IP-Adresse und Web-Admin-Passwort
+  geben; er bekommt dann einen Knopf „Neustart (Weboberfläche)“, der das ganze
+  Gerät samt WLAN neu startet. Gebaut für den TL-WPA4220 V5 (Firmware 1.0.12),
+  noch nicht auf Hardware bestätigt. Die Anmeldung wird vor dem Speichern
+  geprüft, ohne Neustart; für alle anderen Adapter geht nichts über HTTP
+  ([#123](https://github.com/Chance-Konstruktion/ha-powerline/issues/123)).
+
 ### Improved
 - **Verbraucher-Korrelation ist belastbarer.** Leistungssensoren werden mit
   vier Tagen Recorder-Historie verglichen. Ein Zusammenhang wird erst gemeldet,

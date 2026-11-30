@@ -1,0 +1,323 @@
+"""Web restart for TP-Link Wi-Fi adapters (#123): protocol and options flow.
+
+A small fake adapter (``FakeWpa``) answers like the TL-WPA4220 V5 web
+interface: it hands out a nonce and a dictionary, accepts only the session id
+computed from the right password, and counts reboots. Nothing here talks to
+real hardware.
+"""
+
+import asyncio
+import threading
+import types
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+from custom_components.powerline import config_flow as cf
+from custom_components.powerline import tplink_web as web
+from custom_components.powerline.const import (
+    CONF_SCAN_INTERVAL,
+    CONF_WEB_ACCESS,
+    CONF_WEB_ACCESS_SETUP,
+    CONF_WEB_ADAPTER,
+    CONF_WEB_HOST,
+    CONF_WEB_PASSWORD,
+    CONF_WEB_REMOVE,
+)
+
+PASSWORD = "geheim-123"
+NONCE = "a1B2c3D4e5F6"
+DICTIONARY = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"
+
+
+# -- the encoding ---------------------------------------------------------------
+
+def _reference_encode(a: str, b: str, c: str) -> str:
+    """The JavaScript securityEncode, transcribed step by step (ASCII input)."""
+    out = ""
+    for m in range(max(len(a), len(b))):
+        k = l = 187
+        if m >= len(a):
+            l = ord(b[m])
+        elif m >= len(b):
+            k = ord(a[m])
+        else:
+            k, l = ord(a[m]), ord(b[m])
+        out += c[(k ^ l) % len(c)]
+    return out
+
+
+@pytest.mark.parametrize(
+    "text,key",
+    [
+        ("admin", web.AUTH_KEY),
+        ("a-much-longer-password-than-the-key", web.AUTH_KEY),
+        ("", web.AUTH_KEY),
+        (NONCE, "short"),
+    ],
+)
+def test_security_encode_matches_the_javascript(text, key):
+    assert web.security_encode(text, key, web.AUTH_DICTIONARY) == _reference_encode(
+        text, key, web.AUTH_DICTIONARY
+    )
+
+
+def test_security_encode_length_is_the_longer_input():
+    assert len(web.security_encode("ab", web.AUTH_KEY, DICTIONARY)) == len(web.AUTH_KEY)
+    assert len(web.security_encode("x" * 40, "ab", DICTIONARY)) == 40
+
+
+def test_security_encode_known_value():
+    """Hand-computed: 'A'(65) ^ 'B'(66) = 3 -> dictionary[3]; then 187 ^ 'C'(67)
+    = 248, 248 % 10 = 8 -> dictionary[8]."""
+    assert web.security_encode("A", "BC", "0123456789") == "38"
+
+
+def test_security_encode_refuses_empty_dictionary():
+    with pytest.raises(ValueError):
+        web.security_encode("a", "b", "")
+
+
+def test_org_auth_pwd_uses_tp_links_fixed_key():
+    assert web.org_auth_pwd(PASSWORD) == _reference_encode(
+        PASSWORD, web.AUTH_KEY, web.AUTH_DICTIONARY
+    )
+
+
+# -- host field -----------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("192.168.0.4", "192.168.0.4"),
+        (" 192.168.0.4 ", "192.168.0.4"),
+        ("http://192.168.0.4/", "192.168.0.4"),
+        ("wpa4220.local:8080", "wpa4220.local:8080"),
+    ],
+)
+def test_normalize_host_accepts_plain_addresses(raw, expected):
+    assert web.normalize_host(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["", "192.168.0.4/cgi", "user@192.168.0.4", "https://192.168.0.4",
+     "192.168.0.4:99999", "192.168.0.4:abc", "a b"],
+)
+def test_normalize_host_rejects_urls_and_junk(raw):
+    with pytest.raises(web.WebError) as err:
+        web.normalize_host(raw)
+    assert err.value.stage == web.STAGE_HOST
+
+
+# -- the conversation against a fake adapter -------------------------------------
+
+class FakeWpa:
+    """Answers like a TL-WPA4220 V5 web interface."""
+
+    def __init__(self, password=PASSWORD, token_reply=None, reboot_reply="00000"):
+        self.password = password
+        self.token_reply = token_reply
+        self.reboot_reply = reboot_reply
+        self.reboots = 0
+        self.requests = []
+        self.session = web.security_encode(
+            NONCE, web.org_auth_pwd(password), DICTIONARY
+        )
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802 - http.server naming
+                fake.requests.append(self.path)
+                query = parse_qs(urlparse(self.path).query)
+                code = query.get("code", [""])[0]
+                asyn = query.get("asyn", [""])[0]
+                sid = query.get("id", [""])[0]
+                if code == "7" and asyn == "1":
+                    body = fake.token_reply or "\r\n".join(
+                        ["00007", "00004", "00000", NONCE, DICTIONARY, "0"]
+                    )
+                elif code == "7" and asyn == "0":
+                    body = "00000" if sid == fake.session else "00007"
+                elif code == "6" and asyn == "1":
+                    if sid != fake.session:
+                        body = "00007"
+                    else:
+                        fake.reboots += 1
+                        body = fake.reboot_reply
+                else:
+                    body = "00001"
+                data = body.encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.host = f"127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def wpa():
+    fake = FakeWpa()
+    yield fake
+    fake.close()
+
+
+def test_reboot_logs_in_and_reboots(wpa):
+    web.reboot(wpa.host, PASSWORD, timeout=2)
+    assert wpa.reboots == 1
+    assert [p.split("&id=")[0] for p in wpa.requests] == [
+        "/?code=7&asyn=1",
+        "/?code=7&asyn=0",
+        "/?code=6&asyn=1",
+    ]
+
+
+def test_password_never_goes_over_the_wire_in_clear(wpa):
+    web.reboot(wpa.host, PASSWORD, timeout=2)
+    assert not any(PASSWORD in p for p in wpa.requests)
+
+
+def test_check_login_never_reboots(wpa):
+    web.check_login(wpa.host, PASSWORD, timeout=2)
+    assert wpa.reboots == 0
+    assert not any("code=6" in p for p in wpa.requests)
+
+
+def test_wrong_password_is_a_login_error_and_no_reboot(wpa):
+    with pytest.raises(web.WebError) as err:
+        web.reboot(wpa.host, "falsch", timeout=2)
+    assert err.value.stage == web.STAGE_LOGIN
+    assert wpa.reboots == 0
+    assert "falsch" not in str(err.value)
+
+
+def test_unexpected_token_reply_is_reported_as_unsupported():
+    fake = FakeWpa(token_reply="<html>other firmware</html>")
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.check_login(fake.host, PASSWORD, timeout=2)
+        assert err.value.stage == web.STAGE_TOKEN
+    finally:
+        fake.close()
+
+
+def test_refused_reboot_is_an_error():
+    fake = FakeWpa(reboot_reply="00003")
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.reboot(fake.host, PASSWORD, timeout=2)
+        assert err.value.stage == web.STAGE_REBOOT
+    finally:
+        fake.close()
+
+
+def test_unreachable_host_is_a_connect_error():
+    # Port 9 (discard) on localhost: nothing listens there in CI.
+    with pytest.raises(web.WebError) as err:
+        web.check_login("127.0.0.1:9", PASSWORD, timeout=1)
+    assert err.value.stage == web.STAGE_CONNECT
+
+
+# -- options flow -----------------------------------------------------------------
+
+MAC = "50:C7:BF:00:00:01"
+
+
+class FakeHass:
+    def __init__(self):
+        self.data = {}
+
+    async def async_add_executor_job(self, func, *args):
+        return func(*args)
+
+
+def _flow(options=None):
+    flow = cf.TpLinkPowerlineOptionsFlow()
+    flow.config_entry = types.SimpleNamespace(
+        entry_id="e1",
+        options=options or {},
+        data={"devices": [{"mac": MAC.lower(), "model": "TL-WPA4220"}]},
+    )
+    flow.hass = FakeHass()
+    return flow
+
+
+def _general(**extra):
+    return {CONF_SCAN_INTERVAL: 120, **extra}
+
+
+def test_init_form_offers_the_web_access_checkbox():
+    result = asyncio.run(_flow().async_step_init())
+    assert CONF_WEB_ACCESS_SETUP in [str(k) for k in result["data_schema"].schema]
+
+
+def test_saving_general_options_keeps_existing_web_access():
+    stored = [{"mac": MAC, CONF_WEB_HOST: "10.0.0.5", CONF_WEB_PASSWORD: "x"}]
+    flow = _flow({CONF_WEB_ACCESS: stored})
+    result = asyncio.run(flow.async_step_init(_general()))
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_WEB_ACCESS] == stored
+    assert CONF_WEB_ACCESS_SETUP not in result["data"]
+
+
+def test_web_access_step_checks_login_and_stores_target(wpa):
+    flow = _flow()
+    form = asyncio.run(flow.async_step_init(_general(**{CONF_WEB_ACCESS_SETUP: True})))
+    assert form["step_id"] == "web_access"
+    result = asyncio.run(flow.async_step_web_access({
+        CONF_WEB_ADAPTER: MAC, CONF_WEB_HOST: wpa.host, CONF_WEB_PASSWORD: PASSWORD,
+    }))
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_SCAN_INTERVAL] == 120
+    assert result["data"][CONF_WEB_ACCESS] == [
+        {"mac": MAC, CONF_WEB_HOST: wpa.host, CONF_WEB_PASSWORD: PASSWORD}
+    ]
+    assert wpa.reboots == 0  # the check only logs in
+
+
+def test_web_access_step_reports_wrong_password(wpa):
+    flow = _flow()
+    asyncio.run(flow.async_step_init(_general(**{CONF_WEB_ACCESS_SETUP: True})))
+    result = asyncio.run(flow.async_step_web_access({
+        CONF_WEB_ADAPTER: MAC, CONF_WEB_HOST: wpa.host, CONF_WEB_PASSWORD: "falsch",
+    }))
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "web_login_failed"}
+
+
+def test_empty_password_keeps_the_stored_one(wpa):
+    stored = [{"mac": MAC, CONF_WEB_HOST: "10.0.0.5", CONF_WEB_PASSWORD: PASSWORD}]
+    flow = _flow({CONF_WEB_ACCESS: stored})
+    asyncio.run(flow.async_step_init(_general(**{CONF_WEB_ACCESS_SETUP: True})))
+    result = asyncio.run(flow.async_step_web_access({
+        CONF_WEB_ADAPTER: MAC, CONF_WEB_HOST: wpa.host, CONF_WEB_PASSWORD: "",
+    }))
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_WEB_ACCESS][0][CONF_WEB_PASSWORD] == PASSWORD
+
+
+def test_remove_drops_the_target_without_contacting_the_adapter():
+    stored = [{"mac": MAC, CONF_WEB_HOST: "10.0.0.5", CONF_WEB_PASSWORD: "x"}]
+    flow = _flow({CONF_WEB_ACCESS: stored})
+    asyncio.run(flow.async_step_init(_general(**{CONF_WEB_ACCESS_SETUP: True})))
+    result = asyncio.run(flow.async_step_web_access({
+        CONF_WEB_ADAPTER: MAC, CONF_WEB_HOST: "10.0.0.5", CONF_WEB_REMOVE: True,
+    }))
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_WEB_ACCESS] == []
+
+
+def test_web_access_entries_ignores_junk():
+    assert cf.web_access_entries({CONF_WEB_ACCESS: ["x", {"mac": ""}, {"mac": "aa"}]}) == []
+    assert cf.web_access_entries({}) == []

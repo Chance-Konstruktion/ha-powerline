@@ -288,8 +288,21 @@ if "homeassistant.helpers.selector" not in sys.modules:
             """Mirror Home Assistant's selector validator contract in unit tests."""
             return value
 
+    class TextSelectorType:
+        PASSWORD = "password"
+        TEXT = "text"
+
+    class TextSelectorConfig(EntitySelectorConfig):
+        pass
+
+    class TextSelector(EntitySelector):
+        pass
+
     selector.EntitySelectorConfig = EntitySelectorConfig
     selector.EntitySelector = EntitySelector
+    selector.TextSelectorType = TextSelectorType
+    selector.TextSelectorConfig = TextSelectorConfig
+    selector.TextSelector = TextSelector
     sys.modules["homeassistant.helpers.selector"] = selector
     _ha_helpers.selector = selector
 

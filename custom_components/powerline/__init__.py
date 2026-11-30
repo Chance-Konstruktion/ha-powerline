@@ -44,6 +44,7 @@ from .const import (
     get_mac,
 )
 from .alert_translations import async_preload_catalogs
+from .config_flow import web_access_entries
 from .coordinator import TpLinkPowerlineCoordinator
 from .homeplug import is_available
 from .registry import device_for_mac
@@ -211,6 +212,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Clean up stale/duplicate device entries from the registry
     _cleanup_stale_devices(hass, entry, coordinator)
+
+    # The web-restart buttons (#123) are built from the options at setup;
+    # remember them so a change can reload the entry.
+    coordinator.web_access = web_access_entries(entry.options)
 
     # Listen for options changes (e.g. scan interval) -- apply without restart
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
@@ -622,6 +627,11 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
         _LOGGER.debug(
             "Powerline options update for unloaded entry %s ignored", entry.entry_id
         )
+        return
+    if web_access_entries(entry.options) != getattr(coordinator, "web_access", []):
+        # Web-restart buttons come and go with this list -- rebuild them.
+        _LOGGER.info("Powerline web access changed -- reloading the entry")
+        hass.async_create_task(hass.config_entries.async_reload(entry.entry_id))
         return
     new_interval = int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
     coordinator.update_interval = timedelta(seconds=new_interval)
