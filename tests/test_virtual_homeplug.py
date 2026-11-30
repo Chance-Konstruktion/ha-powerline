@@ -1,9 +1,9 @@
 """Live HomePlug integration against stateful in-process Layer-2 peers.
 
 The integration under test is the production HomeplugAV transport/parser and
-the real TpLinkPowerlineCoordinator. Only socket.socket is replaced; no product
-code, host interfaces, CAP_NET_RAW, NET_ADMIN, veth, or network namespaces are
-needed.
+the real TpLinkPowerlineCoordinator. Only the socket facade referenced by
+homeplug._base is replaced; no product code, host interfaces, CAP_NET_RAW,
+NET_ADMIN, veth, or network namespaces are needed.
 """
 
 from __future__ import annotations
