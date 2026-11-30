@@ -300,12 +300,15 @@ def test_non_200_answer_names_the_http_status(status):
         srv.close()
 
 
-def test_requests_carry_the_headers_of_the_tested_sequence(wpa):
+def test_requests_carry_the_headers_of_the_adapters_web_page(wpa):
     web.reboot(wpa.host, PASSWORD, timeout=2)
     assert len(wpa.headers) == 3
     for headers in wpa.headers:
         assert headers["User-Agent"] == web.USER_AGENT
         assert headers["Referer"] == f"http://{wpa.host}/"
+        assert headers["Content-Type"] == "text/plain;charset=UTF-8"
+        assert headers["Accept"] == "text/plain, */*; q=0.01"
+        assert headers["X-Requested-With"] == "XMLHttpRequest"
 
 
 def test_http_error_on_the_first_request_names_the_token_step():
@@ -599,7 +602,7 @@ def test_probe_survives_an_unreachable_adapter():
     report = web.probe("127.0.0.1:9", timeout=0.5)
     assert report.startswith("Powerline web probe")
     assert "GET /\n  failed: " in report
-    assert report.count("  failed: ") == 5
+    assert report.count("  failed: ") == 6
 
 
 def test_probe_rejects_a_bad_address_without_contacting_anything():
@@ -631,3 +634,55 @@ def test_wrong_password_posts_no_probe_notification(wpa):
         CONF_WEB_ADAPTER: MAC, CONF_WEB_HOST: wpa.host, CONF_WEB_PASSWORD: "falsch",
     }))
     assert not getattr(flow.hass, "notifications", [])
+
+
+class _CodeOn401:
+    """Answers every POST with 401 and a numeric body, like the web page expects."""
+
+    def __init__(self, body):
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802 - http.server naming
+                data = body.encode()
+                self.send_response(401)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.host = f"127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def test_401_with_a_numeric_body_names_the_reply_code():
+    srv = _CodeOn401("00007\r\nsecret-session-value")
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.check_login(srv.host, PASSWORD, timeout=2)
+        assert err.value.detail.endswith("HTTP 401 Unauthorized, reply code 00007")
+        assert "secret-session-value" not in err.value.detail
+    finally:
+        srv.close()
+
+
+def test_probe_shows_codes_of_a_401_body_but_no_values():
+    srv = _CodeOn401("00007\r\n00002\r\nsecret-session-value")
+    try:
+        report = web.probe(srv.host, timeout=2)
+        assert "HTTP 401 Unauthorized, 3 line(s), codes 00007 00002, then 1 value(s) of length 20" in report
+        assert "secret-session-value" not in report
+    finally:
+        srv.close()
+
+
+def test_probe_tries_the_web_page_headers_and_the_minimal_ones(referer_wpa):
+    report = web.probe(referer_wpa.host, timeout=2)
+    assert "(POST as the login sends it)" in report
+    assert "(POST with Referer and User-Agent only)" in report
+    assert NONCE not in report and DICTIONARY not in report

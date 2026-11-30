@@ -51,13 +51,30 @@ REPLY_OK = "00000"
 TOKEN_HEAD = ["00007", "00004", "00000"]
 DEFAULT_TIMEOUT = 5.0
 
-# The request headers of the sequence that was tested on a real WPA4220 V5
-# (tarokker): Referer plus a browser User-Agent. Python sends no User-Agent
-# by default, so it is set explicitly to match.
+# A browser User-Agent -- Python sends none by default.
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36"
 )
+
+# The headers the adapter's own web page sends with these requests (from the
+# JavaScript in the original 1.0.12 Build 230309 firmware). The firmware's web
+# server also checks the Referer against its own address.
+WEB_PAGE_HEADERS = {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Accept": "text/plain, */*; q=0.01",
+    "X-Requested-With": "XMLHttpRequest",
+}
+
+
+def _request_headers(host: str) -> dict[str, str]:
+    """Headers of one request, as the adapter's web page sends them."""
+    return {
+        "Referer": f"http://{host}/",
+        "User-Agent": USER_AGENT,
+        **WEB_PAGE_HEADERS,
+        "Content-Length": "0",
+    }
 
 # The three requests of the conversation, named in every error so a report
 # says which one failed.
@@ -188,11 +205,7 @@ def _exchange(conn: http.client.HTTPConnection, host: str, query: str) -> str:
         "POST",
         "/" + query,
         body=b"",
-        headers={
-            "Referer": f"http://{host}/",
-            "User-Agent": USER_AGENT,
-            "Content-Length": "0",
-        },
+        headers=_request_headers(host),
     )
     resp = conn.getresponse()
     body = resp.read(4096)
@@ -206,12 +219,26 @@ def _exchange(conn: http.client.HTTPConnection, host: str, query: str) -> str:
         challenge = resp.getheader("WWW-Authenticate")
         if challenge:
             detail += f", expects {challenge[:80]}"
+        # The web page reads a numeric error code from such a body -- say it.
+        codes = _leading_codes(_lines(body.decode("utf-8", errors="replace")))
+        if codes:
+            detail += f", reply code {' '.join(codes)}"
         raise WebError(STAGE_HTTP, detail, status=resp.status)
     return body.decode("utf-8", errors="replace")
 
 
 def _lines(body: str) -> list[str]:
     return [line.strip() for line in body.strip().splitlines()]
+
+
+def _leading_codes(lines: list[str], limit: int = 3) -> list[str]:
+    """The five-digit status codes a reply starts with (never later values)."""
+    codes = []
+    for line in lines[:limit]:
+        if len(line) != 5 or not line.isdigit():
+            break
+        codes.append(line)
+    return codes
 
 
 # Characters JavaScript's encodeURIComponent leaves alone.
@@ -302,7 +329,6 @@ _PROBE_HEADERS = (
 _SCRIPT_SRC = re.compile(r"""<script[^>]+src\s*=\s*["']([^"'>]+)["']""", re.I)
 _TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 _TAG = re.compile(r"<[^>]+>")
-_REPLY_CODE = re.compile(r"^\d{5}$")
 
 
 def _raw_request(
@@ -344,9 +370,13 @@ def _header_lines(headers: list[tuple[str, str]], host: str) -> list[str]:
 def _reply_shape(body: bytes, status: int) -> str:
     text = body.decode("utf-8", errors="replace")
     lines = _lines(text)
-    if status == 200 and lines and all(_REPLY_CODE.match(x) for x in lines[:3]):
-        # The token reply: show the three status codes, never nonce/dictionary.
-        return f"{len(lines)} line(s), codes {' '.join(lines[:3])}"
+    codes = _leading_codes(lines)
+    if codes:
+        # Show the status codes only -- never nonce, dictionary or other values;
+        # of the rest only the lengths.
+        rest = [str(len(x)) for x in lines[len(codes):]]
+        tail = f", then {len(rest)} value(s) of length {' '.join(rest)}" if rest else ""
+        return f"{len(lines)} line(s), codes {' '.join(codes)}{tail}"
     plain = " ".join(_TAG.sub(" ", text).split())
     return f"{len(body)} bytes, text: {plain[:160]!r}"
 
@@ -402,12 +432,15 @@ def probe(host: str, timeout: float = DEFAULT_TIMEOUT) -> str:
             )
 
     # 2. the token request in variants -- no password is involved here
+    page_headers = _request_headers(host)
+    no_referer = {k: v for k, v in page_headers.items() if k != "Referer"}
     variants = (
-        ("POST as the login sends it", "POST",
+        ("POST as the login sends it", "POST", page_headers),
+        ("POST with Referer and User-Agent only", "POST",
          {**base, "Referer": referer, "Content-Length": "0"}),
-        ("POST without Referer", "POST", {**base, "Content-Length": "0"}),
+        ("POST without Referer", "POST", no_referer),
         ("POST, Referer without slash", "POST",
-         {**base, "Referer": referer.rstrip("/"), "Content-Length": "0"}),
+         {**page_headers, "Referer": referer.rstrip("/")}),
         ("GET with Referer", "GET", {**base, "Referer": referer}),
     )
     for label, method, headers in variants:
