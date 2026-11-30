@@ -225,6 +225,10 @@ def web_access_entries(options: dict[str, Any]) -> list[dict[str, str]]:
 _WEB_ERRORS = {
     tplink_web.STAGE_HOST: "web_invalid_host",
     tplink_web.STAGE_CONNECT: "web_unreachable",
+    tplink_web.STAGE_TIMEOUT: "web_timeout",
+    tplink_web.STAGE_REFUSED: "web_refused",
+    tplink_web.STAGE_NO_ROUTE: "web_no_route",
+    tplink_web.STAGE_HTTP: "web_http",
     tplink_web.STAGE_TOKEN: "web_unsupported",
     tplink_web.STAGE_LOGIN: "web_login_failed",
 }
@@ -329,6 +333,7 @@ class TpLinkPowerlineOptionsFlow(OptionsFlow):
         in -- it never reboots or changes the unit.
         """
         errors: dict[str, str] = {}
+        detail = ""
         entries = web_access_entries(self.config_entry.options)
         adapters = self._known_adapters()
         if not adapters:
@@ -357,7 +362,11 @@ class TpLinkPowerlineOptionsFlow(OptionsFlow):
                 )
             except tplink_web.WebError as err:
                 errors["base"] = _WEB_ERRORS.get(err.stage, "web_unreachable")
-                _LOGGER.debug("Web access check for %s failed at %s", mac, err.stage)
+                detail = err.detail or err.stage
+                # Never contains the password -- only stage and transport detail.
+                _LOGGER.warning(
+                    "Web access check for %s failed at %s: %s", mac, err.stage, err.detail
+                )
             else:
                 others.append(
                     {"mac": mac, CONF_WEB_HOST: host, CONF_WEB_PASSWORD: password}
@@ -388,4 +397,5 @@ class TpLinkPowerlineOptionsFlow(OptionsFlow):
                 }
             ),
             errors=errors,
+            description_placeholders={"detail": detail},
         )

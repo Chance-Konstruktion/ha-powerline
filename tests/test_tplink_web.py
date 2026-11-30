@@ -7,6 +7,7 @@ real hardware.
 """
 
 import asyncio
+import socket
 import threading
 import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -222,11 +223,119 @@ def test_refused_reboot_is_an_error():
         fake.close()
 
 
-def test_unreachable_host_is_a_connect_error():
+def test_closed_port_is_reported_as_refused():
     # Port 9 (discard) on localhost: nothing listens there in CI.
     with pytest.raises(web.WebError) as err:
-        web.check_login("127.0.0.1:9", PASSWORD, timeout=1)
-    assert err.value.stage == web.STAGE_CONNECT
+        web.check_login("127.0.0.1:9", PASSWORD, timeout=5)  # Windows retries ~2 s
+    assert err.value.stage == web.STAGE_REFUSED
+
+
+class _Silent:
+    """Accepts connections but never answers -- a hanging web interface."""
+
+    def __init__(self):
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(4)
+        self.host = f"127.0.0.1:{self.sock.getsockname()[1]}"
+
+    def close(self):
+        self.sock.close()
+
+
+def test_silent_host_is_reported_as_timeout():
+    silent = _Silent()
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.check_login(silent.host, PASSWORD, timeout=0.5)
+        assert err.value.stage == web.STAGE_TIMEOUT
+    finally:
+        silent.close()
+
+
+class _Status:
+    """A web server that answers every POST with a fixed HTTP status."""
+
+    def __init__(self, status, location=None):
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802 - http.server naming
+                self.send_response(status)
+                if location:
+                    self.send_header("Location", location)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.host = f"127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.mark.parametrize("status", [403, 404, 500])
+def test_non_200_answer_names_the_http_status(status):
+    srv = _Status(status)
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.check_login(srv.host, PASSWORD, timeout=2)
+        assert err.value.stage == web.STAGE_HTTP
+        assert err.value.status == status
+        assert f"HTTP {status}" in err.value.detail
+    finally:
+        srv.close()
+
+
+def test_redirect_names_its_target():
+    srv = _Status(302, location="/webpages/login.html")
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.check_login(srv.host, PASSWORD, timeout=2)
+        assert err.value.stage == web.STAGE_HTTP
+        assert "/webpages/login.html" in err.value.detail
+    finally:
+        srv.close()
+
+
+def test_unsupported_reply_describes_its_shape_without_the_password():
+    fake = FakeWpa(token_reply="<html>other firmware</html>")
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.check_login(fake.host, PASSWORD, timeout=2)
+        assert "1 line(s)" in err.value.detail
+        assert "<html>other firmware" in err.value.detail
+        assert PASSWORD not in str(err.value)
+    finally:
+        fake.close()
+
+
+def test_web_access_step_shows_the_http_detail():
+    srv = _Status(403)
+    try:
+        flow = _flow()
+        asyncio.run(flow.async_step_init(_general(**{CONF_WEB_ACCESS_SETUP: True})))
+        result = asyncio.run(flow.async_step_web_access({
+            CONF_WEB_ADAPTER: MAC, CONF_WEB_HOST: srv.host, CONF_WEB_PASSWORD: PASSWORD,
+        }))
+        assert result["errors"] == {"base": "web_http"}
+        assert "HTTP 403" in result["description_placeholders"]["detail"]
+    finally:
+        srv.close()
+
+
+def test_every_stage_has_a_translated_message():
+    import json
+    import pathlib
+
+    base = pathlib.Path(cf.__file__).parent
+    for name in ("strings.json", "translations/en.json", "translations/de.json"):
+        errors = json.loads((base / name).read_text(encoding="utf-8"))["options"]["error"]
+        for key in cf._WEB_ERRORS.values():
+            assert key in errors, (name, key)
 
 
 # -- options flow -----------------------------------------------------------------

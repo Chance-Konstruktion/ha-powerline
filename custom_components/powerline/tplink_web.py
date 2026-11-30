@@ -30,6 +30,7 @@ executor, like the raw-socket HomePlug code.
 
 from __future__ import annotations
 
+import errno
 import http.client
 import socket
 from urllib.parse import quote
@@ -52,7 +53,11 @@ DEFAULT_TIMEOUT = 5.0
 # Stages a failure can come from -- the button and the options flow map them
 # to user-facing messages. The password never appears in any of them.
 STAGE_HOST = "host"
-STAGE_CONNECT = "connect"
+STAGE_CONNECT = "connect"  # any other transport failure (detail names it)
+STAGE_TIMEOUT = "timeout"  # nothing answered in time
+STAGE_REFUSED = "refused"  # host answered, but nothing listens on that port
+STAGE_NO_ROUTE = "no_route"  # host or network not reachable at all
+STAGE_HTTP = "http"  # a web server answered, but not with HTTP 200
 STAGE_TOKEN = "token"
 STAGE_LOGIN = "login"
 STAGE_REBOOT = "reboot"
@@ -61,10 +66,34 @@ STAGE_REBOOT = "reboot"
 class WebError(Exception):
     """A step of the web conversation failed; ``stage`` says which one."""
 
-    def __init__(self, stage: str, detail: str = "") -> None:
+    def __init__(self, stage: str, detail: str = "", status: int | None = None) -> None:
         super().__init__(f"{stage}: {detail}" if detail else stage)
         self.stage = stage
         self.detail = detail
+        self.status = status
+
+
+def _transport_error(err: BaseException) -> WebError:
+    """Name the transport failure precisely, so a report says what happened."""
+    if isinstance(err, (socket.timeout, TimeoutError)):
+        return WebError(STAGE_TIMEOUT, "no answer within the timeout")
+    if isinstance(err, ConnectionRefusedError):
+        return WebError(STAGE_REFUSED, "connection refused")
+    if isinstance(err, OSError) and err.errno is not None:
+        name = errno.errorcode.get(err.errno, str(err.errno))
+        if name in ("EHOSTUNREACH", "ENETUNREACH", "EHOSTDOWN", "ENETDOWN",
+                    "EADDRNOTAVAIL") or isinstance(err, socket.gaierror):
+            return WebError(STAGE_NO_ROUTE, name)
+        return WebError(STAGE_CONNECT, f"{type(err).__name__} {name}")
+    if isinstance(err, socket.gaierror):
+        return WebError(STAGE_NO_ROUTE, "name not resolved")
+    return WebError(STAGE_CONNECT, type(err).__name__)
+
+
+def _shape(lines: list[str]) -> str:
+    """Describe an unexpected reply without echoing session values."""
+    first = lines[0][:40] if lines else ""
+    return f"{len(lines)} line(s), first: {first!r}"
 
 
 def _code_units(text: str) -> list[int]:
@@ -121,26 +150,41 @@ def normalize_host(host: str) -> str:
 
 
 def _post(host: str, query: str, timeout: float) -> str:
-    """POST an empty body to ``http://host/<query>`` and return the body text."""
+    """POST an empty body to ``http://host/<query>`` and return the body text.
+
+    Raises ``WebError`` with a precise stage for every failure.
+    """
     name, _, port = host.partition(":")
     conn = http.client.HTTPConnection(name, int(port) if port else 80, timeout=timeout)
     try:
-        conn.request(
-            "POST",
-            "/" + query,
-            body=b"",
-            headers={
-                "Referer": f"http://{host}/",
-                "Content-Length": "0",
-            },
-        )
-        resp = conn.getresponse()
-        body = resp.read(4096)
-        if resp.status != 200:
-            raise WebError(STAGE_CONNECT, f"HTTP {resp.status}")
-        return body.decode("utf-8", errors="replace")
+        return _exchange(conn, host, query)
+    except WebError:
+        raise
+    except (OSError, http.client.HTTPException) as err:
+        raise _transport_error(err) from err
     finally:
         conn.close()
+
+
+def _exchange(conn: http.client.HTTPConnection, host: str, query: str) -> str:
+    conn.request(
+        "POST",
+        "/" + query,
+        body=b"",
+        headers={
+            "Referer": f"http://{host}/",
+            "Content-Length": "0",
+        },
+    )
+    resp = conn.getresponse()
+    body = resp.read(4096)
+    if resp.status != 200:
+        detail = f"HTTP {resp.status} {resp.reason}".strip()
+        location = resp.getheader("Location")
+        if location:
+            detail += f", redirect to {location[:80]}"
+        raise WebError(STAGE_HTTP, detail, status=resp.status)
+    return body.decode("utf-8", errors="replace")
 
 
 def _lines(body: str) -> list[str]:
@@ -158,24 +202,14 @@ def _session_query(code: int, asyn: int, session_id: str) -> str:
 def login(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> str:
     """Log in and return the session id. Raises ``WebError`` on any failure."""
     host = normalize_host(host)
-    try:
-        tokens = _lines(_post(host, "?code=7&asyn=1", timeout))
-    except WebError:
-        raise
-    except (OSError, http.client.HTTPException, socket.timeout) as err:
-        raise WebError(STAGE_CONNECT, type(err).__name__) from err
+    tokens = _lines(_post(host, "?code=7&asyn=1", timeout))
     if len(tokens) < 5 or tokens[:3] != TOKEN_HEAD or not tokens[4]:
-        raise WebError(STAGE_TOKEN, "unexpected token reply")
+        raise WebError(STAGE_TOKEN, _shape(tokens))
     nonce, dictionary = tokens[3], tokens[4]
     session_id = security_encode(nonce, org_auth_pwd(password), dictionary)
-    try:
-        reply = _lines(_post(host, _session_query(7, 0, session_id), timeout))
-    except WebError:
-        raise
-    except (OSError, http.client.HTTPException, socket.timeout) as err:
-        raise WebError(STAGE_CONNECT, type(err).__name__) from err
+    reply = _lines(_post(host, _session_query(7, 0, session_id), timeout))
     if reply != [REPLY_OK]:
-        raise WebError(STAGE_LOGIN, "password rejected")
+        raise WebError(STAGE_LOGIN, f"password rejected ({_shape(reply)})")
     return session_id
 
 
@@ -190,12 +224,13 @@ def reboot(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> None:
     host = normalize_host(host)
     try:
         reply = _lines(_post(host, _session_query(6, 1, session_id), timeout))
-    except WebError:
-        raise
-    except (OSError, http.client.HTTPException, socket.timeout) as err:
+    except WebError as err:
+        if err.stage == STAGE_HTTP:
+            raise
         # The unit may cut the connection as it goes down -- say so honestly.
         raise WebError(
-            STAGE_REBOOT, "no reply (the adapter may already be restarting)"
+            STAGE_REBOOT,
+            f"no reply, the adapter may already be restarting ({err.detail})",
         ) from err
     if reply != [REPLY_OK]:
-        raise WebError(STAGE_REBOOT, "reboot refused")
+        raise WebError(STAGE_REBOOT, f"reboot refused ({_shape(reply)})")
