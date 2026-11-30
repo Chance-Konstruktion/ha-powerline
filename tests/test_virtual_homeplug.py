@@ -11,8 +11,6 @@ from __future__ import annotations
 import asyncio
 import struct
 
-import pytest
-
 from custom_components.powerline.coordinator import TpLinkPowerlineCoordinator
 from custom_components.powerline.homeplug import _base as homeplug_base
 from custom_components.powerline.homeplug import control as control_module
