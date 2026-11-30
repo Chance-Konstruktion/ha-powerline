@@ -20,14 +20,15 @@ from custom_components.powerline.homeplug import pib as pib_module
 from custom_components.powerline.homeplug.const import (
     ETHERTYPE_HPAV,
     ETHERTYPE_MEDIAXTREAM,
+    QCA_LED_OFFSETS,
 )
 from custom_components.powerline.homeplug.core import HomeplugAV
 from custom_components.powerline.homeplug.frames import (
     build_hpav_frame,
     mac_to_bytes,
 )
-from tests.virtual_homeplug import VirtualBus
-from tests.virtual_homeplug.profiles import BroadcomAv1000, Qca7420Av500
+from virtual_homeplug import VirtualBus
+from virtual_homeplug.profiles import BroadcomAv1000, Qca7420Av500
 
 HOST_MAC = "02:00:00:00:00:FE"
 BROADCOM_MAC = "02:00:00:00:01:01"
@@ -63,8 +64,7 @@ class _FakeHass:
         return func(*args)
 
 
-@pytest.mark.asyncio
-async def test_real_coordinator_discovers_both_chipsets_and_reads_state(monkeypatch):
+def test_real_coordinator_discovers_both_chipsets_and_reads_state(monkeypatch):
     broadcom = BroadcomAv1000(BROADCOM_MAC, QUALCOMM_MAC)
     qca = Qca7420Av500(QUALCOMM_MAC, BROADCOM_MAC)
     bus = _activate_virtual_bus(monkeypatch, [broadcom, qca])
@@ -75,7 +75,7 @@ async def test_real_coordinator_discovers_both_chipsets_and_reads_state(monkeypa
         hass, "plc-test", initial_devices=[], scan_interval=120, hp=hp
     )
 
-    result = await coordinator._async_update_data()
+    result = asyncio.run(coordinator._async_update_data())
 
     assert result["plc_device_count"] == 2
     assert set(result["plc_rates"]) == {BROADCOM_MAC, QUALCOMM_MAC}
@@ -113,9 +113,7 @@ def test_qca_pib_controls_read_modify_write_and_check_the_open_checksum(monkeypa
     hp._mark_chipset(QUALCOMM_MAC, "qualcomm")
 
     assert hp.set_led(QUALCOMM_MAC, True)
-    assert all(adapter.pib[offset] == 0x00 for offset in adapter.pib and
-               __import__("custom_components.powerline.homeplug.const",
-                          fromlist=["QCA_LED_OFFSETS"]).QCA_LED_OFFSETS)
+    assert all(adapter.pib[offset] == 0x00 for offset in QCA_LED_OFFSETS)
     assert hp.set_qos_priority(QUALCOMM_MAC, "gaming")
     assert hp.set_power_saving(QUALCOMM_MAC, True)
 
@@ -138,8 +136,7 @@ def test_qca_rejected_checksum_never_changes_the_live_pib(monkeypatch):
     assert len(bus.requests) > 0
 
 
-@pytest.mark.asyncio
-async def test_offline_adapter_is_reported_as_absent_without_socket_errors(monkeypatch):
+def test_offline_adapter_is_reported_as_absent_without_socket_errors(monkeypatch):
     adapter = Qca7420Av500(QUALCOMM_MAC, BROADCOM_MAC)
     adapter.online = False
     _activate_virtual_bus(monkeypatch, [adapter])
@@ -148,8 +145,7 @@ async def test_offline_adapter_is_reported_as_absent_without_socket_errors(monke
     assert hp.discover(timeout=0.01) == []
 
 
-@pytest.mark.asyncio
-async def test_truncated_ethernet_replies_are_ignored_safely(monkeypatch):
+def test_truncated_ethernet_replies_are_ignored_safely(monkeypatch):
     adapter = Qca7420Av500(QUALCOMM_MAC, BROADCOM_MAC)
     bus = _activate_virtual_bus(monkeypatch, [adapter])
     bus.truncate_all_replies = True
