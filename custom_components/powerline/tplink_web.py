@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import errno
 import http.client
+import re
 import socket
 from urllib.parse import quote
 
@@ -256,3 +257,168 @@ def reboot(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> None:
         ) from err
     if reply != [REPLY_OK]:
         raise WebError(STAGE_REBOOT, f"{STEP_REBOOT}: reboot refused ({_shape(reply)})")
+
+
+# -- web diagnostics (developer beta, #123) -------------------------------------
+#
+# When the login check fails although a web server answered, nobody can see
+# from the outside *why*. ``probe`` collects what the adapter itself says --
+# without a password and without changing anything on the unit -- so a user
+# can paste one report instead of us guessing over several betas:
+#
+# 1. ``GET /``: status, headers, which scripts the login page loads and which
+#    login API markers appear in the page and those scripts.
+# 2. The token request in a few variants (as the login sends it, without
+#    Referer, Referer without slash, as GET) with status, headers and the
+#    shape of the reply.
+#
+# Session values (nonce, dictionary) never appear in the report, the address
+# is replaced by ``<host>``, cookies are reduced to their names.
+
+PROBE_PAGE_LIMIT = 256 * 1024
+PROBE_MAX_SCRIPTS = 10
+
+# Strings that tell which login API a firmware's web interface uses.
+PROBE_MARKERS = (
+    "code=7",
+    "asyn",
+    "securityEncode",
+    "orgAuthPwd",
+    "login?form=auth",
+    "form=login",
+    "stok",
+    "RSAKey",
+    "encrypt",
+    "httpRefererAuth",
+    "Authorization",
+    "tplinkplc",
+)
+
+_PROBE_HEADERS = (
+    "Server", "WWW-Authenticate", "Location", "Content-Type", "Content-Length",
+    "Connection", "Cache-Control",
+)
+
+_SCRIPT_SRC = re.compile(r"""<script[^>]+src\s*=\s*["']([^"'>]+)["']""", re.I)
+_TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
+_TAG = re.compile(r"<[^>]+>")
+_REPLY_CODE = re.compile(r"^\d{5}$")
+
+
+def _raw_request(
+    host: str, method: str, path: str, headers: dict[str, str], timeout: float,
+    limit: int = PROBE_PAGE_LIMIT,
+) -> tuple[int, str, list[tuple[str, str]], bytes]:
+    """One plain HTTP request; transport errors are raised as ``WebError``."""
+    name, _, port = host.partition(":")
+    conn = http.client.HTTPConnection(name, int(port) if port else 80, timeout=timeout)
+    try:
+        conn.request(method, path, body=b"" if method == "POST" else None, headers=headers)
+        resp = conn.getresponse()
+        return resp.status, resp.reason, resp.getheaders(), resp.read(limit)
+    except (OSError, http.client.HTTPException) as err:
+        raise _transport_error(err) from err
+    finally:
+        conn.close()
+
+
+def _mask(text: str, host: str) -> str:
+    text = text.replace(host, "<host>")
+    name = host.partition(":")[0]
+    return text.replace(name, "<host>") if name else text
+
+
+def _header_lines(headers: list[tuple[str, str]], host: str) -> list[str]:
+    lines = []
+    cookies = []
+    for key, value in headers:
+        if key.lower() == "set-cookie":
+            cookies.append(value.split("=", 1)[0].strip())
+        elif key.lower() in {h.lower() for h in _PROBE_HEADERS}:
+            lines.append(f"    {key}: {_mask(value, host)[:120]}")
+    if cookies:
+        lines.append(f"    Set-Cookie (names only): {', '.join(cookies)}")
+    return lines
+
+
+def _reply_shape(body: bytes, status: int) -> str:
+    text = body.decode("utf-8", errors="replace")
+    lines = _lines(text)
+    if status == 200 and lines and all(_REPLY_CODE.match(x) for x in lines[:3]):
+        # The token reply: show the three status codes, never nonce/dictionary.
+        return f"{len(lines)} line(s), codes {' '.join(lines[:3])}"
+    plain = " ".join(_TAG.sub(" ", text).split())
+    return f"{len(body)} bytes, text: {plain[:160]!r}"
+
+
+def _markers(text: str) -> list[str]:
+    return [m for m in PROBE_MARKERS if m in text]
+
+
+def probe(host: str, timeout: float = DEFAULT_TIMEOUT) -> str:
+    """Collect a password-free diagnostic report of the adapter's web interface."""
+    try:
+        host = normalize_host(host)
+    except WebError as err:
+        return f"web probe: invalid address ({err.detail})"
+    referer = f"http://{host}/"
+    base = {"User-Agent": USER_AGENT}
+    out = [f"Powerline web probe (tplink_web), target <host>, timeout {timeout:g}s"]
+
+    # 1. the login page and its scripts
+    out.append("GET /")
+    try:
+        status, reason, headers, body = _raw_request(host, "GET", "/", base, timeout)
+    except WebError as err:
+        out.append(f"  failed: {err.stage} {err.detail}")
+    else:
+        page = body.decode("utf-8", errors="replace")
+        title = _TITLE.search(page)
+        out.append(f"  HTTP {status} {reason}, {len(body)} bytes")
+        out.extend(_header_lines(headers, host))
+        if title:
+            out.append(f"  title: {' '.join(title.group(1).split())[:80]!r}")
+        out.append(f"  markers in page: {', '.join(_markers(page)) or '-'}")
+        scripts = []
+        for src in _SCRIPT_SRC.findall(page):
+            if "://" in src or src.startswith("//"):
+                continue  # only the adapter's own files
+            if src not in scripts:
+                scripts.append(src)
+        out.append(f"  scripts: {', '.join(scripts[:PROBE_MAX_SCRIPTS]) or '-'}")
+        for src in scripts[:PROBE_MAX_SCRIPTS]:
+            path = src if src.startswith("/") else "/" + src
+            try:
+                s_status, _, _, s_body = _raw_request(
+                    host, "GET", path, {**base, "Referer": referer}, timeout
+                )
+            except WebError as err:
+                out.append(f"    {src}: failed {err.stage}")
+                continue
+            found = _markers(s_body.decode("utf-8", errors="replace"))
+            out.append(
+                f"    {src}: HTTP {s_status}, {len(s_body)} bytes, "
+                f"markers: {', '.join(found) or '-'}"
+            )
+
+    # 2. the token request in variants -- no password is involved here
+    variants = (
+        ("POST as the login sends it", "POST",
+         {**base, "Referer": referer, "Content-Length": "0"}),
+        ("POST without Referer", "POST", {**base, "Content-Length": "0"}),
+        ("POST, Referer without slash", "POST",
+         {**base, "Referer": referer.rstrip("/"), "Content-Length": "0"}),
+        ("GET with Referer", "GET", {**base, "Referer": referer}),
+    )
+    for label, method, headers in variants:
+        out.append(f"{method} /?code=7&asyn=1 ({label})")
+        try:
+            status, reason, r_headers, body = _raw_request(
+                host, method, "/?code=7&asyn=1", headers, timeout, limit=4096
+            )
+        except WebError as err:
+            out.append(f"  failed: {err.stage} {err.detail}")
+            continue
+        out.append(f"  HTTP {status} {reason}, {_reply_shape(body, status)}")
+        out.extend(_header_lines(r_headers, host))
+    return _mask("\n".join(out), host)

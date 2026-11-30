@@ -78,8 +78,8 @@
       "web_timeout": "No answer from this address within 5 seconds. Is the IP right and the adapter switched on? ({detail})",
       "web_refused": "The address answered, but no web interface listens on that port ({detail}). Check the IP and the port.",
       "web_no_route": "Home Assistant has no route to this address ({detail}). Is it in the same network?",
-      "web_http": "A web server answered, but refused the login request: {detail}. This adapter or firmware may log in differently.",
-      "web_unsupported": "The web interface answered, but not like a TL-WPA4220 V5 ({detail}). This adapter or firmware is not supported yet.",
+      "web_http": "A web server answered, but refused the login request: {detail}. This adapter or firmware may log in differently. A diagnostic report is in your notifications; please paste it into your issue.",
+      "web_unsupported": "The web interface answered, but not like a TL-WPA4220 V5 ({detail}). This adapter or firmware is not supported yet. A diagnostic report is in your notifications; please paste it into your issue.",
       "web_login_failed": "The adapter rejected the password."
     }
   },

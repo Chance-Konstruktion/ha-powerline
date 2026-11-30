@@ -234,8 +234,40 @@ _WEB_ERRORS = {
 }
 
 
+# A web server answered but the login did not work: only then does a probe
+# tell us something the error message cannot (#123).
+_WEB_PROBE_STAGES = {tplink_web.STAGE_HTTP, tplink_web.STAGE_TOKEN}
+WEB_PROBE_NOTIFICATION = "powerline_web_probe"
+
+
 class TpLinkPowerlineOptionsFlow(OptionsFlow):
     """Handle Powerline Network options."""
+
+    async def _web_probe_report(self, mac: str, user_input: dict[str, Any]) -> None:
+        """Run the password-free web probe and hand the report to the user.
+
+        The report goes to the log and to a notification the user can copy
+        into an issue. It never contains the password or session values.
+        """
+        report = await self.hass.async_add_executor_job(
+            tplink_web.probe, str(user_input.get(CONF_WEB_HOST, ""))
+        )
+        _LOGGER.warning("Web probe for %s:\n%s", mac, report)
+        try:
+            from homeassistant.components.persistent_notification import (
+                async_create,
+            )
+        except ImportError:  # pragma: no cover - always present in HA
+            return
+        async_create(
+            self.hass,
+            "The web access check failed. This report shows what the adapter's "
+            "web interface answered (no password, nothing was changed on the "
+            "adapter). Please copy it into your GitHub issue:\n\n"
+            f"```\n{report}\n```",
+            title="Powerline: web diagnostics",
+            notification_id=WEB_PROBE_NOTIFICATION,
+        )
 
     def __init__(self) -> None:
         self._pending: dict[str, Any] = {}
@@ -367,6 +399,8 @@ class TpLinkPowerlineOptionsFlow(OptionsFlow):
                 _LOGGER.warning(
                     "Web access check for %s failed at %s: %s", mac, err.stage, err.detail
                 )
+                if err.stage in _WEB_PROBE_STAGES:
+                    await self._web_probe_report(mac, user_input)
             else:
                 others.append(
                     {"mac": mac, CONF_WEB_HOST: host, CONF_WEB_PASSWORD: password}

@@ -78,8 +78,8 @@
       "web_timeout": "Unter dieser Adresse kam innerhalb von 5 Sekunden keine Antwort. Stimmt die IP und ist der Adapter an? ({detail})",
       "web_refused": "Die Adresse antwortet, aber auf diesem Port läuft keine Weboberfläche ({detail}). IP und Port prüfen.",
       "web_no_route": "Home Assistant findet keinen Weg zu dieser Adresse ({detail}). Ist sie im selben Netz?",
-      "web_http": "Ein Webserver hat geantwortet, die Anmeldung aber abgelehnt: {detail}. Dieser Adapter oder diese Firmware meldet sich vielleicht anders an.",
-      "web_unsupported": "Die Weboberfläche hat geantwortet, aber nicht wie ein TL-WPA4220 V5 ({detail}). Dieser Adapter oder diese Firmware wird noch nicht unterstützt.",
+      "web_http": "Ein Webserver hat geantwortet, die Anmeldung aber abgelehnt: {detail}. Dieser Adapter oder diese Firmware meldet sich vielleicht anders an. Ein Diagnosebericht steht in deinen Benachrichtigungen; bitte füge ihn in dein Issue ein.",
+      "web_unsupported": "Die Weboberfläche hat geantwortet, aber nicht wie ein TL-WPA4220 V5 ({detail}). Dieser Adapter oder diese Firmware wird noch nicht unterstützt. Ein Diagnosebericht steht in deinen Benachrichtigungen; bitte füge ihn in dein Issue ein.",
       "web_login_failed": "Der Adapter hat das Passwort abgelehnt."
     }
   },

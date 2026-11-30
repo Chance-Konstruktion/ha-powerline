@@ -480,3 +480,154 @@ def test_remove_drops_the_target_without_contacting_the_adapter():
 def test_web_access_entries_ignores_junk():
     assert cf.web_access_entries({CONF_WEB_ACCESS: ["x", {"mac": ""}, {"mac": "aa"}]}) == []
     assert cf.web_access_entries({}) == []
+
+
+# -- web probe (developer beta) ---------------------------------------------------
+
+class _RefererWpa:
+    """A web interface with a referer check, like the firmware's httpRefererAuth.
+
+    ``GET /`` serves a login page with two scripts; the token request is only
+    answered when the Referer is exactly ``http://<host>/``, otherwise 401.
+    """
+
+    def __init__(self):
+        self.requests = []
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _send(self, status, body=b"", headers=()):
+                self.send_response(status)
+                for key, value in headers:
+                    self.send_header(key, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):  # noqa: N802 - http.server naming
+                fake.requests.append(("GET", self.path))
+                if self.path == "/":
+                    page = (
+                        "<html><head><title>TL-WPA4220</title>"
+                        '<script src="/js/lib.js"></script>'
+                        '<script src="js/login.js"></script>'
+                        '<script src="https://cdn.example/x.js"></script>'
+                        "</head><body>login</body></html>"
+                    )
+                    self._send(200, page.encode(), [
+                        ("Server", "TP-LINK HTTPD"),
+                        ("Set-Cookie", "JSESSIONID=deadbeefcafe; path=/"),
+                    ])
+                elif self.path == "/js/lib.js":
+                    self._send(200, b"function securityEncode(a,b,c){} var orgAuthPwd;")
+                elif self.path == "/js/login.js":
+                    self._send(200, b"$.post('/?code=7&asyn=1')")
+                else:
+                    self._send(404)
+
+            def do_POST(self):  # noqa: N802 - http.server naming
+                fake.requests.append(("POST", self.path))
+                query = parse_qs(urlparse(self.path).query)
+                if query.get("code") == ["7"] and query.get("asyn") == ["1"]:
+                    if self.headers.get("Referer") != f"http://{fake.host}/":
+                        self._send(401, b"<html><body>401 Unauthorized</body></html>")
+                        return
+                    body = "\r\n".join(["00007", "00004", "00000", NONCE, DICTIONARY, "0"])
+                    self._send(200, body.encode())
+                else:
+                    self._send(200, b"00001")
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.host = f"127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def referer_wpa():
+    fake = _RefererWpa()
+    yield fake
+    fake.close()
+
+
+def test_probe_reads_the_login_page_and_its_scripts(referer_wpa):
+    report = web.probe(referer_wpa.host, timeout=2)
+    assert "GET /\n  HTTP 200 OK" in report
+    assert "title: 'TL-WPA4220'" in report
+    assert "Server: TP-LINK HTTPD" in report
+    assert "/js/lib.js: HTTP 200" in report
+    assert "markers: securityEncode, orgAuthPwd" in report
+    assert "js/login.js: HTTP 200" in report and "code=7, asyn" in report
+    assert "cdn.example" not in report  # foreign scripts are not fetched
+
+
+def test_probe_shows_which_token_variant_the_adapter_accepts(referer_wpa):
+    report = web.probe(referer_wpa.host, timeout=2)
+    blocks = report.split("/?code=7&asyn=1 (")[1:]
+    by_label = {b.split(")", 1)[0]: b for b in blocks}
+    assert "HTTP 200 OK, 6 line(s), codes 00007 00004 00000" in by_label[
+        "POST as the login sends it"
+    ]
+    assert "HTTP 401" in by_label["POST without Referer"]
+    assert "401 Unauthorized" in by_label["POST without Referer"]
+    assert "HTTP 401" in by_label["POST, Referer without slash"]
+
+
+def test_probe_report_leaks_no_session_values_address_or_cookie(referer_wpa):
+    report = web.probe(referer_wpa.host, timeout=2)
+    assert NONCE not in report
+    assert DICTIONARY not in report
+    assert "127.0.0.1" not in report and "<host>" in report
+    assert "deadbeefcafe" not in report
+    assert "Set-Cookie (names only): JSESSIONID" in report
+
+
+def test_probe_never_logs_in_or_reboots(referer_wpa):
+    web.probe(referer_wpa.host, timeout=2)
+    paths = [p for _, p in referer_wpa.requests]
+    assert not any("asyn=0" in p or "code=6" in p for p in paths)
+
+
+def test_probe_survives_an_unreachable_adapter():
+    # Refused on Linux, a timeout on Windows (which retries a closed port).
+    report = web.probe("127.0.0.1:9", timeout=0.5)
+    assert report.startswith("Powerline web probe")
+    assert "GET /\n  failed: " in report
+    assert report.count("  failed: ") == 5
+
+
+def test_probe_rejects_a_bad_address_without_contacting_anything():
+    assert web.probe("http://x/y").startswith("web probe: invalid address")
+
+
+def test_failed_check_with_http_error_posts_a_probe_notification():
+    srv = _Status(401)
+    try:
+        flow = _flow()
+        asyncio.run(flow.async_step_init(_general(**{CONF_WEB_ACCESS_SETUP: True})))
+        result = asyncio.run(flow.async_step_web_access({
+            CONF_WEB_ADAPTER: MAC, CONF_WEB_HOST: srv.host, CONF_WEB_PASSWORD: PASSWORD,
+        }))
+        assert result["errors"] == {"base": "web_http"}
+        notes = flow.hass.notifications
+        assert len(notes) == 1
+        assert notes[0]["notification_id"] == cf.WEB_PROBE_NOTIFICATION
+        assert "Powerline web probe" in notes[0]["message"]
+        assert PASSWORD not in notes[0]["message"]
+    finally:
+        srv.close()
+
+
+def test_wrong_password_posts_no_probe_notification(wpa):
+    flow = _flow()
+    asyncio.run(flow.async_step_init(_general(**{CONF_WEB_ACCESS_SETUP: True})))
+    asyncio.run(flow.async_step_web_access({
+        CONF_WEB_ADAPTER: MAC, CONF_WEB_HOST: wpa.host, CONF_WEB_PASSWORD: "falsch",
+    }))
+    assert not getattr(flow.hass, "notifications", [])
