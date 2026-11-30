@@ -10,7 +10,9 @@ password in the integration options.
 The API (firmware family of the TL-WPA4220 V5, 1.0.12 Build 230309):
 
 1. ``POST /?code=7&asyn=1`` returns six lines: ``00007``, ``00004``,
-   ``00000``, a nonce, a per-session dictionary and one more value.
+   ``00000``, a nonce, a per-session dictionary and one more value. The
+   original 1.0.12 firmware sends them with HTTP 401 -- its own web page reads
+   them from that refusal (checked in the firmware's frame.js, #123).
 2. The session id is ``security_encode(nonce, org_auth_pwd(password),
    dictionary)``; ``POST /?code=7&asyn=0&id=<id>`` answers ``00000`` when the
    password was right.
@@ -181,8 +183,14 @@ def normalize_host(host: str) -> str:
     return value
 
 
-def _post(host: str, query: str, timeout: float, step: str) -> str:
+def _post(
+    host: str, query: str, timeout: float, step: str, key_reply: bool = False
+) -> str:
     """POST an empty body to ``http://host/<query>`` and return the body text.
+
+    With ``key_reply`` an HTTP 401 that carries a body is returned too: the
+    original firmware hands out the login key and dictionary exactly in such
+    a refusal (``MERProxy.error`` reads them from the 401 body).
 
     Raises ``WebError`` with a precise stage for every failure; its detail
     starts with ``step``, the name of the request that failed.
@@ -190,7 +198,7 @@ def _post(host: str, query: str, timeout: float, step: str) -> str:
     name, _, port = host.partition(":")
     conn = http.client.HTTPConnection(name, int(port) if port else 80, timeout=timeout)
     try:
-        return _exchange(conn, host, query)
+        return _exchange(conn, host, query, key_reply)
     except WebError as err:
         raise WebError(err.stage, f"{step}: {err.detail}", status=err.status) from None
     except (OSError, http.client.HTTPException) as err:
@@ -200,7 +208,9 @@ def _post(host: str, query: str, timeout: float, step: str) -> str:
         conn.close()
 
 
-def _exchange(conn: http.client.HTTPConnection, host: str, query: str) -> str:
+def _exchange(
+    conn: http.client.HTTPConnection, host: str, query: str, key_reply: bool = False
+) -> str:
     conn.request(
         "POST",
         "/" + query,
@@ -209,6 +219,12 @@ def _exchange(conn: http.client.HTTPConnection, host: str, query: str) -> str:
     )
     resp = conn.getresponse()
     body = resp.read(4096)
+    if key_reply and resp.status == 401:
+        text = body.decode("utf-8", errors="replace")
+        lines = _lines(text)
+        # Only the key reply itself counts; any other 401 stays an HTTP error.
+        if len(lines) >= 5 and lines[:3] == TOKEN_HEAD:
+            return text
     if resp.status != 200:
         detail = f"HTTP {resp.status} {resp.reason}".strip()
         location = resp.getheader("Location")
@@ -252,13 +268,29 @@ def _session_query(code: int, asyn: int, session_id: str) -> str:
 def login(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> str:
     """Log in and return the session id. Raises ``WebError`` on any failure."""
     host = normalize_host(host)
-    tokens = _lines(_post(host, "?code=7&asyn=1", timeout, STEP_TOKEN))
-    if len(tokens) < 5 or tokens[:3] != TOKEN_HEAD or not tokens[4]:
+    # The firmware answers this request with HTTP 200 or -- WPA4220 V5,
+    # 1.0.12 Build 230309 -- with HTTP 401; both bodies carry the same lines.
+    # The web page drops the first line (errorAndDataSplit) and reads key
+    # and dictionary from the 3rd and 4th of the rest (authInfo[3]/[4]),
+    # i.e. lines 4 and 5 of the whole body.
+    tokens = _lines(_post(host, "?code=7&asyn=1", timeout, STEP_TOKEN, key_reply=True))
+    if len(tokens) < 5 or tokens[:3] != TOKEN_HEAD or not tokens[3] or not tokens[4]:
         raise WebError(STAGE_TOKEN, f"{STEP_TOKEN}: {_shape(tokens)}")
     nonce, dictionary = tokens[3], tokens[4]
+    # The page sends encrypt(key, encrypt(password), dictionary): the password
+    # field's own encrypt with the built-in defaults is org_auth_pwd.
     session_id = security_encode(nonce, org_auth_pwd(password), dictionary)
-    reply = _lines(_post(host, _session_query(7, 0, session_id), timeout, STEP_LOGIN))
-    if reply != [REPLY_OK]:
+    try:
+        reply = _lines(_post(host, _session_query(7, 0, session_id), timeout, STEP_LOGIN))
+    except WebError as err:
+        # A wrong password is refused with 401 just like the key request.
+        if err.stage == STAGE_HTTP and err.status == 401:
+            raise WebError(
+                STAGE_LOGIN, f"{STEP_LOGIN}: password rejected ({err.detail})", status=401
+            ) from None
+        raise
+    # The page accepts any reply whose first line is error code 0.
+    if not reply or reply[0] != REPLY_OK:
         raise WebError(STAGE_LOGIN, f"{STEP_LOGIN}: password rejected ({_shape(reply)})")
     return session_id
 
@@ -282,7 +314,7 @@ def reboot(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> None:
             STAGE_REBOOT,
             f"no reply, the adapter may already be restarting ({err.detail})",
         ) from err
-    if reply != [REPLY_OK]:
+    if not reply or reply[0] != REPLY_OK:
         raise WebError(STAGE_REBOOT, f"{STEP_REBOOT}: reboot refused ({_shape(reply)})")
 
 

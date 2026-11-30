@@ -118,8 +118,9 @@ class FakeWpa:
     """Answers like a TL-WPA4220 V5 web interface."""
 
     def __init__(self, password=PASSWORD, token_reply=None, reboot_reply="00000",
-                 login_status=200):
+                 login_status=200, token_status=200):
         self.password = password
+        self.token_status = token_status
         self.token_reply = token_reply
         self.reboot_reply = reboot_reply
         self.login_status = login_status
@@ -160,7 +161,8 @@ class FakeWpa:
                 else:
                     body = "00001"
                 data = body.encode()
-                self.send_response(200)
+                status = fake.token_status if (code, asyn) == ("7", "1") else 200
+                self.send_response(status)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -322,19 +324,41 @@ def test_http_error_on_the_first_request_names_the_token_step():
         srv.close()
 
 
-def test_http_401_on_login_names_the_step_and_the_expected_scheme():
+def test_http_401_on_login_is_a_rejected_password():
+    # The original firmware refuses a wrong password with 401 (frame.js).
     fake = FakeWpa(login_status=401)
     try:
         with pytest.raises(web.WebError) as err:
             web.check_login(fake.host, PASSWORD, timeout=2)
-        assert err.value.stage == web.STAGE_HTTP
+        assert err.value.stage == web.STAGE_LOGIN
         assert err.value.status == 401
-        assert err.value.detail.startswith(web.STEP_LOGIN + ": HTTP 401")
+        assert err.value.detail.startswith(web.STEP_LOGIN + ": password rejected")
         assert 'expects Basic realm="TL-WPA4220"' in err.value.detail
         assert PASSWORD not in str(err.value)
         assert fake.reboots == 0
     finally:
         fake.close()
+
+
+def test_key_lines_in_a_401_reply_are_used_like_the_firmware_does():
+    # WPA4220 V5 1.0.12: the key request is answered with HTTP 401 and the six
+    # lines; the web page reads key and dictionary from that refusal (#123).
+    fake = FakeWpa(token_status=401)
+    try:
+        web.reboot(fake.host, PASSWORD, timeout=2)
+        assert fake.reboots == 1
+    finally:
+        fake.close()
+
+
+def test_empty_401_on_the_key_request_stays_an_http_error():
+    srv = _Status(401)
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.check_login(srv.host, PASSWORD, timeout=2)
+        assert err.value.stage == web.STAGE_HTTP
+    finally:
+        srv.close()
 
 
 def test_transport_errors_name_the_step_too():
