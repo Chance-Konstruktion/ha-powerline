@@ -35,7 +35,7 @@ QUALCOMM_MAC = "02:00:00:00:01:02"
 
 def _activate_virtual_bus(monkeypatch, profiles):
     bus = VirtualBus(profiles)
-    monkeypatch.setattr(homeplug_base.socket, "socket", bus.socket_factory)
+    monkeypatch.setattr(homeplug_base, "socket", bus.socket_module())
     monkeypatch.setattr(
         homeplug_base, "get_iface_mac",
         lambda _interface: mac_to_bytes(HOST_MAC),

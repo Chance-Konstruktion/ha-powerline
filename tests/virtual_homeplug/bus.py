@@ -1,4 +1,4 @@
-"""AF_PACKET-shaped socket replacement; never opens a host socket."""
+"""In-process Layer-2 bus for capture-backed HomePlug adapter profiles."""
 
 from __future__ import annotations
 
@@ -41,6 +41,27 @@ class VirtualSocket:
         self.closed = True
 
 
+class VirtualSocketModule:
+    """Module facade that substitutes only AF_PACKET sockets in homeplug._base.
+
+    The standard-library socket module is shared process-wide. Patching its
+    socket attribute also intercepts unrelated sockets created by asyncio
+    (notably the event loop's AF_UNIX self-pipe). A module-local facade keeps
+    the replacement scoped to the production HomePlug transport.
+    """
+
+    def __init__(self, bus: "VirtualBus") -> None:
+        self._bus = bus
+
+    def __getattr__(self, name):
+        return getattr(socket, name)
+
+    def socket(self, family, sock_type, proto=0, *args, **kwargs):
+        if family == socket.AF_PACKET and sock_type == socket.SOCK_RAW:
+            return self._bus.socket_factory(family, sock_type, proto, *args, **kwargs)
+        return socket.socket(family, sock_type, proto, *args, **kwargs)
+
+
 class VirtualBus:
     """Dispatch real integration frames to isolated, stateful device profiles."""
 
@@ -51,8 +72,12 @@ class VirtualBus:
         self.truncate_all_replies = False
         self.duplicate_next_reply = False
 
+    def socket_module(self) -> VirtualSocketModule:
+        """Return a module-scoped socket facade for homeplug._base."""
+        return VirtualSocketModule(self)
+
     def socket_factory(self, family, sock_type, proto=0, *args, **kwargs):
-        """Factory patched over socket.socket in homeplug._base."""
+        """Create the virtual endpoint for the requested HomePlug EtherType."""
         if family != socket.AF_PACKET or sock_type != socket.SOCK_RAW:
             raise OSError("virtual HomePlug transport only supports AF_PACKET/SOCK_RAW")
         ethertype = socket.ntohs(proto)

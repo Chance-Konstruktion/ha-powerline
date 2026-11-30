@@ -90,9 +90,9 @@ class Qca7420Av500(AdapterProfile):
     def _module_operation(self, dst: bytes, request: bytes) -> list[bytes]:
         if len(request) < 6:
             return []
-        operation = struct.unpack_from("<H", request, 4)[0]
+        operation = request[4:6]  # literal wire bytes: 01 00 / 01 10 / 01 11 / 01 12
 
-        if operation == 0x0100:  # capture-backed PIB read
+        if operation == b"\\x01\\x00":  # capture-backed PIB read
             if len(request) < 21:
                 return []
             size = struct.unpack_from("<H", request, 17)[0]
@@ -104,7 +104,7 @@ class Qca7420Av500(AdapterProfile):
             payload[27:] = self.pib[offset:offset + size]
             return [build_qca_vs0_frame(dst, self.mac_bytes, VS_MOD_OP_CNF, bytes(payload))]
 
-        if operation == 0x0110:  # write open
+        if operation == b"\\x01\\x10":  # write open
             if len(request) < 30:
                 return []
             size = struct.unpack_from("<I", request, 22)[0]
@@ -116,7 +116,7 @@ class Qca7420Av500(AdapterProfile):
             self.staged_written = set()
             return [build_qca_vs0_frame(dst, self.mac_bytes, VS_MOD_OP_CNF, b"\x00\x00\x00")]
 
-        if operation == 0x0111:  # write data
+        if operation == b"\\x01\\x11":  # write data
             if self.staged is None or len(request) < 28:
                 return []
             if request[13:15] != self.write_token:
@@ -130,7 +130,7 @@ class Qca7420Av500(AdapterProfile):
             self.staged_written.update(range(offset, offset + size))
             return [build_qca_vs0_frame(dst, self.mac_bytes, VS_MOD_OP_CNF, b"\x00\x00\x00")]
 
-        if operation == 0x0112:  # write close/apply
+        if operation == b"\\x01\\x12":  # write close/apply
             if self.staged is None or request[13:15] != self.write_token:
                 return []
             complete = len(self.staged_written) == len(self.staged)
