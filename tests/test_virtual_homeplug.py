@@ -25,7 +25,7 @@ from custom_components.powerline.homeplug.frames import (
     build_hpav_frame,
     mac_to_bytes,
 )
-from virtual_homeplug import VirtualBus
+from virtual_homeplug.bus import VirtualBus
 from virtual_homeplug.profiles import BroadcomAv1000, Qca7420Av500
 
 HOST_MAC = "02:00:00:00:00:FE"
