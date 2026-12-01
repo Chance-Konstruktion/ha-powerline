@@ -351,6 +351,42 @@ def test_key_lines_in_a_401_reply_are_used_like_the_firmware_does():
         fake.close()
 
 
+@pytest.mark.parametrize("status_line", ["00004", "00006", "00000", "00005"])
+def test_key_reply_with_any_status_in_line_two_logs_in(status_line):
+    # The same WPA4220 V5 answered 00004 on one day and 00006 the next (#123);
+    # the firmware's web page logs in with key and dictionary either way.
+    reply = "\r\n".join(["00007", status_line, "00000", NONCE, DICTIONARY, "0"])
+    fake = FakeWpa(token_status=401, token_reply=reply)
+    try:
+        web.reboot(fake.host, PASSWORD, timeout=2)
+        assert fake.reboots == 1
+    finally:
+        fake.close()
+
+
+def test_locked_adapter_is_reported_without_a_login_attempt():
+    reply = "\r\n".join(["00007", "00001", "00000", NONCE, DICTIONARY, "0"])
+    fake = FakeWpa(token_status=401, token_reply=reply)
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.check_login(fake.host, PASSWORD, timeout=2)
+        assert err.value.stage == web.STAGE_LOGIN
+        assert "locked" in err.value.detail
+        assert fake.reboots == 0
+    finally:
+        fake.close()
+
+
+def test_401_without_key_and_dictionary_stays_an_http_error():
+    fake = FakeWpa(token_status=401, token_reply="00007\r\n00006\r\n00000")
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.check_login(fake.host, PASSWORD, timeout=2)
+        assert err.value.stage == web.STAGE_HTTP
+    finally:
+        fake.close()
+
+
 def test_empty_401_on_the_key_request_stays_an_http_error():
     srv = _Status(401)
     try:

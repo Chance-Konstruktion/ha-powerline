@@ -49,7 +49,13 @@ AUTH_DICTIONARY = (
 )
 
 REPLY_OK = "00000"
-TOKEN_HEAD = ["00007", "00004", "00000"]
+# First line of the key reply: EUNAUTH (7). The next two lines are status
+# codes that change from request to request (00004 and 00006 both seen on the
+# same WPA4220 V5, #123); the web page does not require any particular value.
+TOKEN_ERROR = "00007"
+# Status 1 in the second line: login locked after 10 wrong passwords for two
+# hours (the login page shows ``loginLock`` for it).
+TOKEN_LOCKED = "00001"
 DEFAULT_TIMEOUT = 5.0
 
 # A browser User-Agent -- Python sends none by default.
@@ -222,7 +228,7 @@ def _exchange(
         text = body.decode("utf-8", errors="replace")
         lines = _lines(text)
         # Only the key reply itself counts; any other 401 stays an HTTP error.
-        if len(lines) >= 5 and lines[:3] == TOKEN_HEAD:
+        if _is_key_reply(lines):
             return text
     if resp.status != 200:
         detail = f"HTTP {resp.status} {resp.reason}".strip()
@@ -244,6 +250,22 @@ def _exchange(
 
 def _lines(body: str) -> list[str]:
     return [line.strip() for line in body.strip().splitlines()]
+
+
+def _is_key_reply(lines: list[str]) -> bool:
+    """True for the reply that carries key and dictionary.
+
+    Like the firmware's web page (``errorAndDataSplit`` plus ``authInfo[3]`` /
+    ``authInfo[4]``): error code 7, two status codes of any value, then the
+    key and the dictionary, both non-empty.
+    """
+    return (
+        len(lines) >= 5
+        and lines[0] == TOKEN_ERROR
+        and len(_leading_codes(lines)) == 3
+        and bool(lines[3])
+        and bool(lines[4])
+    )
 
 
 def _leading_codes(lines: list[str], limit: int = 3) -> list[str]:
@@ -271,10 +293,18 @@ def login(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> str:
     # 1.0.12 Build 230309 -- with HTTP 401; both bodies carry the same lines.
     # The web page drops the first line (errorAndDataSplit) and reads key
     # and dictionary from the 3rd and 4th of the rest (authInfo[3]/[4]),
-    # i.e. lines 4 and 5 of the whole body.
+    # i.e. lines 4 and 5 of the whole body. Lines 2 and 3 are status codes
+    # whose value varies (00004, 00006 ...); only a lock stops us here.
     tokens = _lines(_post(host, "?code=7&asyn=1", timeout, STEP_TOKEN, key_reply=True))
-    if len(tokens) < 5 or tokens[:3] != TOKEN_HEAD or not tokens[3] or not tokens[4]:
+    if not _is_key_reply(tokens):
         raise WebError(STAGE_TOKEN, f"{STEP_TOKEN}: {_shape(tokens)}")
+    if tokens[1] == TOKEN_LOCKED:
+        # Another login attempt cannot succeed while the adapter is locked.
+        raise WebError(
+            STAGE_LOGIN,
+            f"{STEP_TOKEN}: login locked by the adapter after too many wrong "
+            "passwords, try again in two hours",
+        )
     nonce, dictionary = tokens[3], tokens[4]
     # The page sends encrypt(key, encrypt(password), dictionary): the password
     # field's own encrypt with the built-in defaults is org_auth_pwd.
