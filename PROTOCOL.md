@@ -583,9 +583,11 @@ both code units default to 187 and are replaced by the string's own character
 where it has one; `c[(x ^ y) % len(c)]` is appended. Both functions come from
 TP-Link's own web-interface JavaScript and have been described publicly for
 TP-Link devices since at least 2019 (e.g. for the TL-WR886N router). The
-`code=7`/`code=6` sequence on the WPA4220 V5 was worked out from the adapter's
-own firmware. The Python implementation here is independent; no third-party
-code is copied.
+`code=7`/`code=6` sequence on the WPA4220 V5 was first described by
+[tarokker](https://github.com/tarokker/TL-WPA4220); we later checked it, and
+the login details (key in the 401 reply, status lines), against the adapter's
+original 1.0.12 Build 230309 firmware. The Python implementation here is
+independent; no third-party code is copied.
 
 The options flow only runs the **login** to check host and password (it never
 sends `code=6`). The encoding is obfuscation, not encryption — on the LAN the

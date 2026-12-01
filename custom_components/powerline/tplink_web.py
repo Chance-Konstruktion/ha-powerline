@@ -21,9 +21,10 @@ The API (firmware family of the TL-WPA4220 V5, 1.0.12 Build 230309):
 ``security_encode`` is TP-Link's own password obfuscation from the JavaScript
 the adapter serves to every browser (``securityEncode`` / ``orgAuthPwd``). It
 has been described publicly for TP-Link devices since 2019; the call sequence
-for the WPA4220 V5 was worked out from the adapter's own firmware. This file is
-an independent implementation -- no third-party code is copied. Note that the encoding is obfuscation, not encryption: on the LAN the
-password is only as safe as plain HTTP allows.
+for the WPA4220 V5 was first described by tarokker and later checked against
+the adapter's original firmware. This file is an independent implementation
+-- no third-party code is copied. Note that the encoding is obfuscation, not
+encryption: on the LAN the password is only as safe as plain HTTP allows.
 
 Standard library only, blocking -- the integration calls it from the
 executor, like the raw-socket HomePlug code.
