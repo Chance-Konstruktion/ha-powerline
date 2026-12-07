@@ -99,6 +99,18 @@ DEFAULT_SPATIAL_HUB = True
 PROVIDER_ID = "powerline"
 PROVIDER_LAYER_ID = "network_powerline"
 
+# Optional web access for TP-Link Wi-Fi adapters (#123): a list of
+# {"mac", "host", "password"} entries the user configured in the options.
+# Only these adapters get a "Restart (web interface)" button; nothing is
+# sent over HTTP for anyone else. A list (not a dict keyed by MAC) so
+# diagnostics redact mac/host/password by key name.
+CONF_WEB_ACCESS = "web_access"
+CONF_WEB_ACCESS_SETUP = "web_access_setup"
+CONF_WEB_ADAPTER = "adapter"
+CONF_WEB_HOST = "host"
+CONF_WEB_PASSWORD = "password"
+CONF_WEB_REMOVE = "remove"
+
 
 @lru_cache(maxsize=128)
 def normalize_mac(mac: str) -> str:

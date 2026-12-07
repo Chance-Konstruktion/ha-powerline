@@ -561,6 +561,43 @@ captured. Capture it alone (`eth.type == 0x88e1`, OUI `00:b0:52`) to add it.
 
 ---
 
+## 9d · TP-Link Wi-Fi adapters: restart over HTTP (experimental)
+
+Some TP-Link adapters with Wi-Fi restart the whole unit (powerline chip **and**
+Wi-Fi SoC) only through their web interface. `VS_RS_DEV` (§9b) would at best
+restart the powerline chip, and it is unverified on TP-Link. So for an adapter
+the user configured with IP address and web-admin password, `tplink_web.py`
+talks to the adapter's own HTTP API. Confirmed call sequence on the
+**TL-WPA4220 V5**, firmware 1.0.12 Build 230309:
+
+| step | request | reply |
+|---|---|---|
+| tokens | `POST /?code=7&asyn=1` | 6 lines: `00007`, `00004`, `00000`, *nonce*, *dictionary*, … |
+| login | `POST /?code=7&asyn=0&id=<sid>` | `00000` (anything else: wrong password) |
+| reboot | `POST /?code=6&asyn=1&id=<sid>` | `00000`, then the unit restarts |
+
+`sid = securityEncode(nonce, orgAuthPwd(password), dictionary)`, where
+`orgAuthPwd(p) = securityEncode(p, "RDpbLfCPsJZ7fiv", <fixed 255-char table>)`.
+`securityEncode(a, b, c)` walks to the longer of `a` and `b`; at each position
+both code units default to 187 and are replaced by the string's own character
+where it has one; `c[(x ^ y) % len(c)]` is appended. Both functions come from
+TP-Link's own web-interface JavaScript and have been described publicly for
+TP-Link devices since at least 2019 (e.g. for the TL-WR886N router). The
+`code=7`/`code=6` sequence on the WPA4220 V5 was first described by
+[tarokker](https://github.com/tarokker/TL-WPA4220); we later checked it, and
+the login details (key in the 401 reply, status lines), against the adapter's
+original 1.0.12 Build 230309 firmware. The Python implementation here is
+independent; no third-party code is copied.
+
+The options flow only runs the **login** to check host and password (it never
+sends `code=6`). The encoding is obfuscation, not encryption — on the LAN the
+password is as exposed as on the adapter's own web page. Other TP-Link web
+generations (RSA login, `/admin/...` forms, as in TP-Link's online emulator
+of another TL-WPA4220 hardware version) answer the token request differently and are reported as
+unsupported, never guessed at.
+
+---
+
 ## 10 · References
 
 - [`serock/mediaxtream-dissector`](https://github.com/serock/mediaxtream-dissector) — Wireshark MEDIAXTREAM dissector

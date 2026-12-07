@@ -187,6 +187,19 @@ Settings → Devices & Services → Add Integration → "Powerline"
 > powerline frame is sent at all. That is the hardware's design, not a missing
 > feature: this integration speaks layer 2 only. Use their web UI for the LED.
 
+> 🧪 **Restart over the web interface (TP-Link Wi-Fi models, experimental).**
+> A few TP-Link adapters with Wi-Fi restart the *whole* unit — powerline and
+> Wi-Fi — only through their web interface. In the integration options you can
+> give such an adapter its **IP address and web-admin password**; it then gets a
+> **Restart (web interface)** button. Nothing is sent over HTTP for any other
+> adapter. The login is checked before the settings are saved (the check never
+> reboots). Built for the **TL-WPA4220 V5** (firmware 1.0.12); not yet
+> hardware-verified — see
+> [#123](https://github.com/Chance-Konstruktion/ha-powerline/issues/123) and
+> [`PROTOCOL.md` §9d](PROTOCOL.md#9d--tp-link-wi-fi-adapters-restart-over-http-experimental).
+> The password stays in Home Assistant, but on the LAN it travels over plain
+> HTTP, exactly like on the adapter's own web page.
+
 > ℹ️ On **Qualcomm** adapters, LED/QoS/power-saving live inside the device's
 > *Parameter Information Block*. We change them exactly the way the vendor app
 > does — a **read-modify-write of the adapter's own PIB** carrying the universal

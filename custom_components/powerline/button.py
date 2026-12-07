@@ -10,11 +10,14 @@ from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from typing import Any
 
-from .const import DOMAIN, get_mac
+from . import tplink_web
+from .config_flow import web_access_entries
+from .const import CONF_WEB_HOST, CONF_WEB_PASSWORD, DOMAIN, get_mac
 from .coordinator import TpLinkPowerlineCoordinator
 from .homeplug import async_diagnose
 from .homeplug.fritz import is_avm_device
@@ -42,10 +45,22 @@ async def async_setup_entry(
     # Per-adapter Restart button. Only created for FRITZ!Powerline (AVM), where
     # the VS_RS_DEV reset is captured and verified; other vendors aren't exposed
     # until confirmed.
+    # Web restart (#123): only for adapters the user gave a web address and
+    # password in the options -- the whole unit, Wi-Fi included, reboots.
+    web_targets = {t["mac"]: t for t in web_access_entries(entry.options)}
+
     def _factory(mac: str, dev: dict[str, Any]) -> list[ButtonEntity]:
-        if not is_avm_device(mac, dev):
-            return []
-        return [RestartButton(coordinator, mac, device_info_for_adapter(mac, dev))]
+        entities: list[ButtonEntity] = []
+        if is_avm_device(mac, dev):
+            entities.append(
+                RestartButton(coordinator, mac, device_info_for_adapter(mac, dev))
+            )
+        target = web_targets.get(mac)
+        if target is not None:
+            entities.append(
+                WebRestartButton(mac, target, device_info_for_adapter(mac, dev))
+            )
+        return entities
 
     setup_dynamic_platform(coordinator, async_add_entities, _factory)
 
@@ -88,6 +103,36 @@ class RestartButton(ButtonEntity):
         """Send the restart command to this adapter."""
         if not await self._coordinator.async_restart_adapter(self._mac):
             _LOGGER.warning("Restart failed for %s", self._mac)
+
+
+class WebRestartButton(ButtonEntity):
+    """Reboot a TP-Link Wi-Fi adapter through its web interface (#123)."""
+
+    _attr_has_entity_name = True
+    _attr_icon = "mdi:restart"
+    _attr_translation_key = "web_restart"
+    _attr_device_class = ButtonDeviceClass.RESTART
+
+    def __init__(self, mac: str, target: dict[str, str], device_info) -> None:
+        self._mac = mac
+        self._host = target[CONF_WEB_HOST]
+        self._password = target[CONF_WEB_PASSWORD]
+        self._attr_unique_id = f"plc_{mac}_web_restart"
+        self._attr_device_info = device_info
+
+    async def async_press(self) -> None:
+        """Log in to the adapter's web interface and reboot the unit."""
+        try:
+            await self.hass.async_add_executor_job(
+                tplink_web.reboot, self._host, self._password
+            )
+        except tplink_web.WebError as err:
+            # err never contains the password -- only the failing stage.
+            _LOGGER.warning("Web restart of %s failed: %s", self._mac, err)
+            raise HomeAssistantError(
+                f"Web restart of {self._mac} failed ({err.stage}): {err.detail}"
+            ) from err
+        _LOGGER.info("Web restart confirmed by %s", self._mac)
 
 
 class DiagnosticButton(ButtonEntity):

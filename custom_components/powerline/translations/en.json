@@ -51,12 +51,36 @@
           "sidebar_panel": "Show 'Powerline' sidebar panel (topology view)",
           "topology_alerts": "Smart alerts (slow link, adapter added/removed)",
           "spatial_hub": "Provide data to Spatial Hub (network layer on the floor plan)",
-          "power_sensors": "Power sensors to correlate with link rates (optional)"
+          "power_sensors": "Power sensors to correlate with link rates (optional)",
+          "web_access_setup": "Set up web access for a TP-Link Wi-Fi adapter (restart of the whole unit)"
         },
         "data_description": {
           "power_sensors": "Choose sensors with device_class power. Values above 500 W are compared with Powerline rates from the last four days in Recorder history. A hint requires readings on at least three different days, both with and without load."
         }
+      },
+      "web_access": {
+        "title": "Web access (TP-Link Wi-Fi adapters)",
+        "description": "Some TP-Link adapters with Wi-Fi (confirmed: TL-WPA4220 V5) restart the whole unit, Wi-Fi included, only through their web interface. Enter the adapter's IP address and web-admin password. The login is checked before anything is saved, and the check never reboots the adapter. The password stays in Home Assistant; on the LAN it travels over plain HTTP like in the adapter's own web page.",
+        "data": {
+          "adapter": "Adapter",
+          "host": "IP address of the adapter's web interface",
+          "password": "Web-admin password",
+          "remove": "Remove web access for this adapter"
+        },
+        "data_description": {
+          "password": "Leave empty to keep the password already stored for this adapter."
+        }
       }
+    },
+    "error": {
+      "web_invalid_host": "That is not a plain IP address or host name (optionally with :port).",
+      "web_unreachable": "The adapter's web interface could not be reached ({detail}).",
+      "web_timeout": "No answer from this address within 5 seconds. Is the IP right and the adapter switched on? ({detail})",
+      "web_refused": "The address answered, but no web interface listens on that port ({detail}). Check the IP and the port.",
+      "web_no_route": "Home Assistant has no route to this address ({detail}). Is it in the same network?",
+      "web_http": "A web server answered, but refused the login request: {detail}. This adapter or firmware may log in differently. A diagnostic report is in your notifications; please paste it into your issue.",
+      "web_unsupported": "The web interface answered, but not like a TL-WPA4220 V5 ({detail}). This adapter or firmware is not supported yet. A diagnostic report is in your notifications; please paste it into your issue.",
+      "web_login_failed": "The adapter rejected the password."
     }
   },
   "entity": {
@@ -89,7 +113,8 @@
       "diagnose": { "name": "Diagnose" },
       "all_leds_on": { "name": "All LEDs On" },
       "all_leds_off": { "name": "All LEDs Off" },
-      "restart": { "name": "Restart" }
+      "restart": { "name": "Restart" },
+      "web_restart": { "name": "Restart (web interface)" }
     }
   }
 }
