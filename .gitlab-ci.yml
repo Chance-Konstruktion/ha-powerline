@@ -35,3 +35,10 @@ pytest-hardware:
 default:
   tags:
     - kvm
+
+# pytest enthaelt Zeittests (test_alerts: Alarmpruefung < 0,1 s). Auf dem
+# Steam Deck dauerte sie 0,107 s und main wurde rot. Deshalb pytest fest
+# auf CT 1787 (pve), wo dieselben Tests gruen laufen.
+pytest:
+  tags:
+    - powerline-lan
