@@ -29,7 +29,9 @@ pytest-hardware:
 
 # Chris 08.12.2026: powerline muss ohne seinen PC laufen. Ohne Tag
 # griffen sich die Chris-PC-WSL2-Runner (run_untagged) alle Jobs. Jetzt
-# laufen alle Jobs auf dem LXC Docker Runner (CT 1787 auf pve).
+# laufen alle Jobs auf Runnern mit Tag kvm: LXC Docker Runner (CT 1787
+# auf pve) oder Steam Deck Docker. Beide haengen im LAN, keiner am PC.
+# pytest-hardware bleibt oben fest auf powerline-lan (nur CT 1787).
 default:
   tags:
-    - powerline-lan
+    - kvm
