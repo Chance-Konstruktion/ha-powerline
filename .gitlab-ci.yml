@@ -18,3 +18,11 @@ include:
   - project: 'claude/ci-vorlagen'
     file: '/vorlagen/standard.yml'
     ref: 'standard-v1'
+
+# Hardware-Test nur auf dem Runner, der die Adapter wirklich sieht:
+# LXC Docker Runner (CT 1787 auf pve), Host-Netz + NET_RAW, eth0 im LAN
+# mit den Powerline-Adaptern. Ohne Tag landete der Job auf Chris-PC WSL2
+# (NAT, kein Schicht-2-Zugang) und fand 0 Adapter.
+pytest-hardware:
+  tags:
+    - powerline-lan
