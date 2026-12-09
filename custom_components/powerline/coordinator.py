@@ -259,7 +259,8 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.devices[mac] = dev
                     self._states_pending.add(mac)
 
-                if mac not in self._known_macs:
+                new_station = mac not in self._known_macs
+                if new_station:
                     self._known_macs.add(mac)
                     _LOGGER.info(
                         "New HomePlug station discovered: %s (membership=%s)",
@@ -276,6 +277,11 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self._entity_macs.add(mac)
                         self._states_pending.add(mac)
                         new_devices.append(current)
+                elif new_station:
+                    # Persistence callbacks need every new station, including
+                    # neighbours/unknown. Entity-platform callbacks apply the
+                    # member_devices() filter before creating any entities.
+                    new_devices.append(current)
 
             state_query_error: str | None = None
 

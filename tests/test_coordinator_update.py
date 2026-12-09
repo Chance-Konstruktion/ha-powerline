@@ -13,7 +13,11 @@ from custom_components.powerline.coordinator import (
 )
 from custom_components.powerline.const import TOPOLOGY_EVENT, get_mac
 from custom_components.powerline.topology import TopologyManager
-from custom_components.powerline.membership import MEMBER, device_membership
+from custom_components.powerline.membership import (
+    MEMBER,
+    device_membership,
+    member_devices,
+)
 
 # Use uppercase MACs so get_mac() normalisation is a no-op.
 MAC_A = "AA:BB:CC:DD:EE:01"
@@ -187,8 +191,9 @@ class TestAsyncUpdateData(IsolatedAsyncioTestCase):
         self.assertEqual(data["slowest_link"], 100)
         self.assertEqual(data["slowest_link_mac"], MAC_A)
         self.assertEqual(set(data["plc_rates"]), {MAC_A, MAC_B, "AA:BB:CC:DD:EE:03"})
-        self.assertEqual(len(callback_received), 3)
-        self.assertNotIn(neighbour_mac, {get_mac(device) for device in callback_received})
+        self.assertEqual(len(callback_received), 4)
+        self.assertIn(neighbour_mac, {get_mac(device) for device in callback_received})
+        self.assertEqual(len(member_devices(callback_received)), 3)
         self.assertEqual(len(data["topology"]["nodes"]), 4)
         neighbour = next(
             node for node in data["topology"]["nodes"] if node["mac"] == neighbour_mac
