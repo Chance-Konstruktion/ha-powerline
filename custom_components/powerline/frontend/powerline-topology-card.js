@@ -1174,9 +1174,23 @@
         if (node.manufacturer) rows.push([this._t("manufacturer"), node.manufacturer]);
         if (node.chipset) rows.push([this._t("chipset"), node.chipset]);
         rows.push([this._t("role"), this._roleLabel(node.role)]);
+        const membershipLabel = node.membership === "member"
+          ? this._t("member")
+          : node.membership === "neighbour"
+            ? this._t("neighbour")
+            : this._t("membership_unknown");
+        rows.push([this._t("membership"), membershipLabel]);
+        if (node.same_network !== null && node.same_network !== undefined) {
+          rows.push([
+            this._t("same_network"),
+            node.same_network ? this._t("same_network_yes") : this._t("same_network_no"),
+          ]);
+        }
         rows.push([this._t("status"), node.online ? this._t("online") : this._t("offline")]);
         rows.push([this._t("last_update"), this._formatTime(node.last_update)]);
-        controls = this._renderAdapterControls(node.mac);
+        if (node.membership === "member") {
+          controls = this._renderAdapterControls(node.mac);
+        }
       } else {
         const edge = this._topology.edges[this._selected.id];
         if (!edge) return "";
