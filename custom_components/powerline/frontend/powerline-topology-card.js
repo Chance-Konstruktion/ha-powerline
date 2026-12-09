@@ -959,7 +959,12 @@
       const estimated = (this._topology.edges || []).some((e) => e.estimated)
         ? `<span style="--dot:transparent">${this._escape(this._t("legend_estimated"))}</span>`
         : "";
-      return `<div class="legend">${items}${estimated}</div>`;
+      const neighbours = (this._topology.nodes || []).some(
+        (node) => node.membership === "neighbour"
+      )
+        ? `<span style="--dot:transparent">${this._escape(this._t("legend_neighbour"))}</span>`
+        : "";
+      return `<div class="legend">${items}${estimated}${neighbours}</div>`;
     }
 
     _renderAnalysis() {
