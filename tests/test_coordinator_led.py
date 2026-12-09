@@ -39,6 +39,8 @@ class TestCoordinatorLed(IsolatedAsyncioTestCase):
             hass=_FakeHass(exc=RuntimeError("executor failed")),
             hp=types.SimpleNamespace(set_led=MagicMock(return_value=True)),
             led_states={},
+            devices={"AA:BB:CC:DD:EE:FF": {"same_network": True}},
+            is_member_adapter=lambda mac: True,
         )
 
         result = await TpLinkPowerlineCoordinator.async_set_led(fake, "AA:BB:CC:DD:EE:FF", False)
@@ -56,6 +58,8 @@ class TestCoordinatorLed(IsolatedAsyncioTestCase):
             hass=_TimeoutHass(),
             hp=types.SimpleNamespace(set_led=MagicMock()),
             led_states={},
+            devices={"AA:BB:CC:DD:EE:FF": {"same_network": True}},
+            is_member_adapter=lambda mac: True,
         )
 
         # Patch LED_SET_TIMEOUT to something tiny so the test is fast
