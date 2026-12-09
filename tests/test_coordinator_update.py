@@ -143,6 +143,67 @@ class TestAsyncUpdateData(IsolatedAsyncioTestCase):
         # Both adapters online -> no problem.
         self.assertFalse(data["network_problem"])
 
+    async def test_neighbour_is_visible_but_excluded_from_counts_health_and_entities(self):
+        neighbour_mac = "AA:BB:CC:DD:EE:04"
+        devices = [
+            {
+                **_make_device(MAC_A, tx=200, rx=100),
+                "_broadcom_discovered": True,
+                "same_network": True,
+            },
+            {
+                **_make_device(MAC_B, tx=300, rx=150),
+                "_broadcom_discovered": True,
+                "same_network": True,
+            },
+            {
+                **_make_device("AA:BB:CC:DD:EE:03", tx=400, rx=350),
+                "_broadcom_discovered": True,
+                "same_network": True,
+            },
+            {
+                "mac": neighbour_mac,
+                "same_network": False,
+                "tei": 1,
+                "snid": 0,
+                "tx_rate": 0,
+                "rx_rate": 0,
+            },
+        ]
+        coord = _build_coordinator(discover_result=devices)
+        callback_received = []
+        coord.register_new_device_callback(callback_received.extend)
+
+        data = await coord._async_update_data()
+
+        self.assertEqual(data["plc_device_count"], 3)
+        self.assertEqual(data["plc_device_count_total"], 3)
+        self.assertEqual(data["plc_neighbour_count"], 1)
+        self.assertEqual(data["plc_unknown_station_count"], 0)
+        self.assertFalse(data["network_problem"])
+        self.assertEqual(data["slowest_link"], 100)
+        self.assertEqual(data["slowest_link_mac"], MAC_A)
+        self.assertEqual(set(data["plc_rates"]), {MAC_A, MAC_B, "AA:BB:CC:DD:EE:03"})
+        self.assertEqual(len(callback_received), 3)
+        self.assertNotIn(neighbour_mac, {get_mac(device) for device in callback_received})
+        self.assertEqual(len(data["topology"]["nodes"]), 4)
+        neighbour = next(
+            node for node in data["topology"]["nodes"] if node["mac"] == neighbour_mac
+        )
+        self.assertEqual(neighbour["membership"], "neighbour")
+        self.assertFalse(any(
+            neighbour_mac in (edge["source"], edge["destination"])
+            for edge in data["topology"]["edges"]
+        ))
+        self.assertEqual(
+            coord.hp.query_device_states.call_args.args[0],
+            sorted([MAC_A, MAC_B, "AA:BB:CC:DD:EE:03"]),
+        )
+        self.assertTrue(any(
+            event_type == TOPOLOGY_EVENT and event["event"] == "neighbour_seen"
+            for event_type, event in coord.hass.bus.events
+        ))
+
     async def test_new_device_triggers_callback(self):
         device = _make_device(MAC_A)
         coord = _build_coordinator(discover_result=[device])
