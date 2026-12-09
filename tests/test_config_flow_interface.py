@@ -203,7 +203,10 @@ def test_options_form_has_optional_power_sensor_selector():
     assert result["type"] == "form"
     fields = _felder(result["data_schema"])
     hide_key = next(k for k in fields if k == CONF_HIDE_NEIGHBOURS)
-    assert bool(getattr(hide_key, "default", False)) is False
+    default = getattr(hide_key, "default", False)
+    if callable(default):
+        default = default()
+    assert default is False
     key = next(k for k in fields if k == CONF_POWER_SENSORS)
     selector = fields[key]
     assert selector.config.domain == "sensor"
