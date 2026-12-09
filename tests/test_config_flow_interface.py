@@ -159,6 +159,38 @@ def test_unique_id_follows_selected_interface(flow):
     assert flow.unique_id == "powerline_enp0s19"
 
 
+def test_confirm_counts_only_local_members_and_keeps_neighbour_visible():
+    flow = cf.TpLinkPowerlineConfigFlow()
+    flow._interface = "enp0s19"
+    flow._discovered = [
+        {
+            "mac": f"AA:BB:CC:DD:EE:{suffix}",
+            "same_network": True,
+            "tx_rate": 250,
+            "rx_rate": 220,
+        }
+        for suffix in ("13", "14", "15")
+    ] + [
+        {
+            "mac": "AA:BB:CC:DD:EE:01",
+            "tei": 1,
+            "snid": 0,
+            "same_network": False,
+            "tx_rate": 0,
+            "rx_rate": 0,
+        }
+    ]
+
+    result = asyncio.run(flow.async_step_confirm({}))
+
+    assert result["data"]["device_count"] == 3
+    assert len(result["data"]["devices"]) == 4
+    neighbour = next(
+        device for device in result["data"]["devices"]
+        if device["mac"] == "AA:BB:CC:DD:EE:01"
+    )
+    assert neighbour["membership"] == "neighbour"
+
 
 def test_options_form_has_optional_power_sensor_selector():
     """Only power-class sensor entities are offered for correlation."""
