@@ -866,17 +866,23 @@
       t.nodes.forEach((node) => {
         const p = this._positions[node.mac];
         if (!p) return;
+        const neighbour = node.membership === "neighbour";
         const nodeQuality = this._nodeQuality(node);
-        const fill = node.online
-          ? QUALITY_COLORS[nodeQuality] || QUALITY_COLORS.unknown
-          : QUALITY_COLORS.red;
-        const led = this._adapterLedState(node.mac);
+        const fill = neighbour
+          ? QUALITY_COLORS.unknown
+          : node.online
+            ? QUALITY_COLORS[nodeQuality] || QUALITY_COLORS.unknown
+            : QUALITY_COLORS.red;
+        const led = neighbour ? "off" : this._adapterLedState(node.mac);
         const sel =
           this._selected &&
           this._selected.kind === "node" &&
           this._selected.id === node.mac;
         const ringS = this._iconScale();
-        parts.push(`<g class="node" data-node="${this._escape(node.mac)}">`);
+        parts.push(`<g class="node${neighbour ? " neighbour" : ""}" data-node="${this._escape(node.mac)}">`);
+        if (neighbour) {
+          parts.push(`<circle class="neighbour-ring" cx="${p.x}" cy="${p.y}" r="${(30 * ringS).toFixed(1)}"></circle>`);
+        }
         if (node.role === "CCo") {
           parts.push(`<circle class="cco-ring" cx="${p.x}" cy="${p.y}" r="${(26 * ringS).toFixed(1)}"></circle>`);
         }
@@ -885,7 +891,13 @@
         }
         parts.push(this._adapterIconSvg(p, fill, led, node.online));
         const label = node.name === node.mac ? this._shortMac(node.mac) : node.name;
-        const sub = node.role === "CCo" ? this._t("badge_CCo") : "";
+        const sub = neighbour
+          ? this._t("neighbour")
+          : node.membership === "unknown"
+            ? this._t("membership_unknown")
+            : node.role === "CCo"
+              ? this._t("badge_CCo")
+              : "";
         parts.push(this._nodeLabelSvg(p, cx, cy, label, sub));
         parts.push(`</g>`);
       });
