@@ -9,6 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
+from .membership import device_membership
 
 # async_redact_data applies these keys recursively, including inside config
 # entries and raw protocol samples. Topology and poll records are also rebuilt
@@ -127,6 +128,8 @@ def _safe_adapters(
                 "rx_rate": device.get("rx_rate", 0),
                 "online": bool(device.get("_online", device.get("online", True))),
                 "role": device.get("role") or "",
+                "same_network": device.get("same_network"),
+                "membership": device_membership(device),
                 "capability": device.get("capability"),
                 "capabilities": device.get("capabilities")
                 if isinstance(device.get("capabilities"), dict)
@@ -176,6 +179,8 @@ def _safe_topology(topology: Any, ids: dict[str, str]) -> dict[str, Any]:
                 "chipset": node.get("chipset") or "",
                 "role": node.get("role") or "",
                 "online": bool(node.get("online", True)),
+                "same_network": node.get("same_network"),
+                "membership": node.get("membership") or "unknown",
                 "last_update": node.get("last_update"),
             }
         )
@@ -260,6 +265,8 @@ def _safe_poll_history(
                     "chipset": device.get("chipset") or "",
                     "tx_rate": device.get("tx_rate", 0),
                     "rx_rate": device.get("rx_rate", 0),
+                    "same_network": device.get("same_network"),
+                    "membership": device_membership(device),
                 }
             )
         result.append(

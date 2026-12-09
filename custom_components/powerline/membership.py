@@ -1,0 +1,37 @@
+"""Classify discovered HomePlug stations by network membership."""
+
+from __future__ import annotations
+
+from typing import Any
+
+MEMBER = "member"
+NEIGHBOUR = "neighbour"
+UNKNOWN = "unknown"
+
+
+def device_membership(device: Any) -> str:
+    """Return whether a discovered station belongs to this PLC network.
+
+    Positive evidence wins over a negative CC_DISCOVER_LIST flag: Broadcom
+    MEDIAXTREAM discovery and a station's own non-zero PHY rates identify a
+    local member even when an older/partial discovery response disagrees.
+    Missing membership data is deliberately unknown, never an implicit member.
+    """
+    if not isinstance(device, dict):
+        return UNKNOWN
+
+    if device.get("_broadcom_discovered"):
+        return MEMBER
+
+    for key in ("tx_rate", "rx_rate"):
+        try:
+            if float(device.get(key) or 0) > 0:
+                return MEMBER
+        except (TypeError, ValueError):
+            continue
+
+    if device.get("same_network") is True:
+        return MEMBER
+    if device.get("same_network") is False:
+        return NEIGHBOUR
+    return UNKNOWN

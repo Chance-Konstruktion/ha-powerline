@@ -19,6 +19,7 @@ except ImportError:
 
 from .const import (
     CONF_INTERFACE,
+    CONF_HIDE_NEIGHBOURS,
     CONF_POWER_SENSORS,
     CONF_PROBE_TOKEN,
     CONF_PROBE_URL,
@@ -33,6 +34,7 @@ from .const import (
     CONF_WEB_PASSWORD,
     CONF_WEB_REMOVE,
     DEFAULT_SPATIAL_HUB,
+    DEFAULT_HIDE_NEIGHBOURS,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SIDEBAR_PANEL,
     DEFAULT_TOPOLOGY_ALERTS,
@@ -326,6 +328,11 @@ class TpLinkPowerlineOptionsFlow(OptionsFlow):
         current_spatial = bool(
             self.config_entry.options.get(CONF_SPATIAL_HUB, DEFAULT_SPATIAL_HUB)
         )
+        current_hide_neighbours = bool(
+            self.config_entry.options.get(
+                CONF_HIDE_NEIGHBOURS, DEFAULT_HIDE_NEIGHBOURS
+            )
+        )
 
         current_power_sensors = list(
             self.config_entry.options.get(CONF_POWER_SENSORS, []) or []
@@ -343,6 +350,9 @@ class TpLinkPowerlineOptionsFlow(OptionsFlow):
                     vol.Required(CONF_TOPOLOGY_ALERTS, default=current_alerts): bool,
                     vol.Required(
                         CONF_SPATIAL_HUB, default=current_spatial
+                    ): bool,
+                    vol.Required(
+                        CONF_HIDE_NEIGHBOURS, default=current_hide_neighbours
                     ): bool,
                     vol.Optional(
                         CONF_POWER_SENSORS, default=current_power_sensors

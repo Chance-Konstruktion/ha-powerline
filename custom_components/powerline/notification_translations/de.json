@@ -11,6 +11,10 @@
     "title": "Powerline: neuer Adapter",
     "message": "Der neue Adapter **{name}** ({mac}) ist dem Powerline-Netz beigetreten."
   },
+  "neighbour_seen": {
+    "title": "Powerline: Nachbarstation erkannt",
+    "message": "Die Station **{name}** ({mac}) wurde in einem anderen HomePlug-Netz erkannt. Sie wird angezeigt, aber nicht als eigener Adapter gezählt oder gesteuert."
+  },
   "recurring_load": {
     "title": "Powerline: wiederkehrende Störung vermutet",
     "message": "Die Verbindung **{source} ↔ {destination}** bricht wiederholt zu ähnlichen Tageszeiten ein. Ein Haushaltsgerät oder Schaltnetzteil (z. B. Waschmaschine, Kühlschrank oder Ladegerät) könnte die Störung verursachen. Prüfe, ob das Muster mit dem Einschalten eines Geräts zusammenfällt; teste nahe Geräte einzeln. Das ist eine wahrscheinliche Ursache, keine gesicherte Diagnose."

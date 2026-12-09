@@ -26,6 +26,7 @@ from .const import (
     vendor_for_mac,
 )
 from .coordinator import TpLinkPowerlineCoordinator
+from .membership import MEMBER, device_membership
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,7 +73,11 @@ def setup_dynamic_platform(
         new_entities: list = []
         for dev in devices:
             mac = get_mac(dev)
-            if not mac or mac in tracked_macs:
+            if (
+                not mac
+                or mac in tracked_macs
+                or device_membership(dev) != MEMBER
+            ):
                 continue
             tracked_macs.add(mac)
             new_entities.extend(entity_factory(mac, dev))

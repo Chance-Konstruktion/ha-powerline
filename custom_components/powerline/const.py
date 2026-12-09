@@ -73,6 +73,11 @@ CONF_SIDEBAR_PANEL = "sidebar_panel"
 DEFAULT_SIDEBAR_PANEL = True
 PANEL_URL_PATH = "powerline"
 
+# Neighbour stations stay in diagnostics/topology data, but can be hidden in
+# the topology view. They are shown by default.
+CONF_HIDE_NEIGHBOURS = "hide_neighbours"
+DEFAULT_HIDE_NEIGHBOURS = False
+
 # Smart topology alerts (persistent notifications, toggleable)
 CONF_TOPOLOGY_ALERTS = "topology_alerts"
 DEFAULT_TOPOLOGY_ALERTS = True

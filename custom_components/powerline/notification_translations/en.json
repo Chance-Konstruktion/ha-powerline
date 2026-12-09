@@ -11,6 +11,10 @@
     "title": "Powerline: new adapter",
     "message": "New adapter **{name}** ({mac}) joined the powerline network."
   },
+  "neighbour_seen": {
+    "title": "Powerline: neighbouring station detected",
+    "message": "Station **{name}** ({mac}) was detected in another HomePlug network. It remains visible, but is not counted or controlled as one of your adapters."
+  },
   "recurring_load": {
     "title": "Powerline: recurring interference suspected",
     "message": "The link **{source} ↔ {destination}** has repeatedly dipped at similar times of day. A household appliance or switched-mode power supply (for example a washing machine, refrigerator, or charger) may be causing interference. Check whether the pattern follows a device switching on; test nearby devices one at a time. This is a likely cause, not a confirmed diagnosis."
