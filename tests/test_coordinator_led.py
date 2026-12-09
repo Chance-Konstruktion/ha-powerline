@@ -25,6 +25,8 @@ class TestCoordinatorLed(IsolatedAsyncioTestCase):
             hass=_FakeHass(result=True),
             hp=types.SimpleNamespace(set_led=MagicMock(return_value=True)),
             led_states={},
+            devices={"AA:BB:CC:DD:EE:FF": {"same_network": True}},
+            is_member_adapter=lambda mac: True,
         )
 
         result = await TpLinkPowerlineCoordinator.async_set_led(fake, "AA:BB:CC:DD:EE:FF", True)
