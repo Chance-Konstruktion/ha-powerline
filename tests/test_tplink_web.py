@@ -481,7 +481,10 @@ def _general(**extra):
 
 def test_init_form_offers_the_web_access_checkbox():
     result = asyncio.run(_flow().async_step_init())
-    assert CONF_WEB_ACCESS_SETUP in [str(k) for k in result["data_schema"].schema]
+    # Mit echtem voluptuous ist data_schema ein vol.Schema, im Stub ein dict.
+    schema = result["data_schema"]
+    keys = getattr(schema, "schema", schema)
+    assert CONF_WEB_ACCESS_SETUP in [str(k) for k in keys]
 
 
 def test_saving_general_options_keeps_existing_web_access():
