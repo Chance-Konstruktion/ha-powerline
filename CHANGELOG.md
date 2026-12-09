@@ -4,6 +4,8 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 
 ## [Unreleased]
 
+## [261209] - 2026-12-09
+
 ### Added
 - **Neustart über die Weboberfläche für TP-Link-WLAN-Adapter (experimentell).**
   In den Optionen lässt sich einem Adapter IP-Adresse und Web-Admin-Passwort
@@ -12,6 +14,23 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
   noch nicht auf Hardware bestätigt. Die Anmeldung wird vor dem Speichern
   geprüft, ohne Neustart; für alle anderen Adapter geht nichts über HTTP
   ([#123](https://github.com/Chance-Konstruktion/ha-powerline/issues/123)).
+  Schlägt die Anmeldung fehl, nennt der Dialog die genaue Anfrage und den
+  Antwortcode; eine passwortfreie Probe zeigt, ob die Weboberfläche überhaupt
+  antwortet.
+
+### Fixed
+- **Netzwerk-Sensor „Adapter online“ wird nicht mehr bei jedem Start gelöscht.**
+  Die Migration alter Status-Sensoren erfasste auch diesen aktuellen Sensor,
+  weil seine Kennung ebenfalls auf `_online` endet. Jetzt werden nur noch die
+  alten Kennungen je Adapter entfernt.
+- **Offline-Adapter bleiben nach einem HA-Neustart bekannt.** Im Betrieb
+  gefundene Adapter, die beim Neustart gerade aus sind, verschwinden nicht mehr
+  aus der Liste (#15).
+- **LED-Befehle direkt nach einer Einstellungsänderung.** Broadcom-Adapter
+  antworten kurz nach `apply` nicht; der Befehl wird jetzt wiederholt statt
+  verloren zu gehen (#14).
+- **Topologie-Verlauf** wird im 300-s-Takt geschrieben und beim Stoppen von
+  HA gesichert (#11).
 
 ### Improved
 - **Verbraucher-Korrelation ist belastbarer.** Leistungssensoren werden mit
