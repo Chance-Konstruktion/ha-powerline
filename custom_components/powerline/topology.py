@@ -108,7 +108,15 @@ class TopologyManager:
                 timestamp - last_update
             ).total_seconds() > self._offline_retention_seconds:
                 self._nodes.pop(mac)
-                self._record_event("adapter_removed", timestamp, mac=mac)
+                membership = node.get("membership")
+                event = (
+                    "adapter_removed"
+                    if membership == MEMBER
+                    else "neighbour_removed"
+                    if membership == NEIGHBOUR
+                    else "station_unknown_removed"
+                )
+                self._record_event(event, timestamp, mac=mac)
 
         self._new_adapters = sorted(new_adapters)
 

@@ -50,6 +50,15 @@ def test_missing_membership_evidence_is_unknown_not_member():
     assert device_membership({"tx_rate": 0, "rx_rate": 0}) == UNKNOWN
 
 
+def test_explicit_neighbour_flag_overrides_stale_persisted_member():
+    assert device_membership({
+        "same_network": False,
+        "membership": MEMBER,
+        "tx_rate": 0,
+        "rx_rate": 0,
+    }) == NEIGHBOUR
+
+
 def test_topology_keeps_neighbour_visible_without_counting_it_as_adapter():
     devices = _issue_devices()
     topology = TopologyManager().update(devices)

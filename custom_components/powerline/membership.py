@@ -41,13 +41,12 @@ def device_membership(device: Any) -> str:
         except (TypeError, ValueError):
             continue
 
-    stored_membership = device.get("membership")
     if device.get("same_network") is True:
         return MEMBER
     if device.get("same_network") is False:
-        # A persisted member classification may reflect positive evidence
-        # (Broadcom discovery / local PHY rates) from the previous session.
-        return MEMBER if stored_membership == MEMBER else NEIGHBOUR
+        return NEIGHBOUR
+
+    stored_membership = device.get("membership")
     if stored_membership in (MEMBER, NEIGHBOUR, UNKNOWN):
         return stored_membership
     return UNKNOWN
