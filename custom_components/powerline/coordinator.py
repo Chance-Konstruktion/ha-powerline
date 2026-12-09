@@ -135,6 +135,8 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if mac:
                 self.devices[mac] = dev
                 self._known_macs.add(mac)
+                if device_membership(dev) == MEMBER:
+                    self._entity_macs.add(mac)
         self._states_pending.update(self._known_macs)
 
         super().__init__(

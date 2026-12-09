@@ -13,6 +13,7 @@ from custom_components.powerline.coordinator import (
 )
 from custom_components.powerline.const import TOPOLOGY_EVENT, get_mac
 from custom_components.powerline.topology import TopologyManager
+from custom_components.powerline.membership import MEMBER, device_membership
 
 # Use uppercase MACs so get_mac() normalisation is a no-op.
 MAC_A = "AA:BB:CC:DD:EE:01"
@@ -118,6 +119,8 @@ def _preload(coord, devices):
         if mac:
             coord.devices[mac] = dict(dev)
             coord._known_macs.add(mac)
+            if device_membership(dev) == MEMBER:
+                coord._entity_macs.add(mac)
 
 
 async def _poll_until_offline(coord):
