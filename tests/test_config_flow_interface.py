@@ -7,6 +7,7 @@ import pytest
 from custom_components.powerline import config_flow as cf
 from custom_components.powerline.const import (
     CONF_INTERFACE,
+    CONF_HIDE_NEIGHBOURS,
     CONF_POWER_SENSORS,
     INTERFACE_AUTO,
     INTERFACE_PROBE,
@@ -169,6 +170,8 @@ def test_options_form_has_optional_power_sensor_selector():
 
     assert result["type"] == "form"
     fields = _felder(result["data_schema"])
+    hide_key = next(k for k in fields if k == CONF_HIDE_NEIGHBOURS)
+    assert bool(fields[hide_key].default) is False
     key = next(k for k in fields if k == CONF_POWER_SENSORS)
     selector = fields[key]
     assert selector.config.domain == "sensor"
