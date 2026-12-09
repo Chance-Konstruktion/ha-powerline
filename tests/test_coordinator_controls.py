@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 # conftest.py installs all HA stubs before this module is collected.
 import custom_components.powerline.coordinator as coord_mod
 from custom_components.powerline.coordinator import TpLinkPowerlineCoordinator
+from custom_components.powerline.membership import MEMBER, device_membership
 
 MAC = "AA:BB:CC:DD:EE:FF"
 
@@ -31,9 +32,12 @@ class _SlowHass:
 
 
 def _fake(hass, power_saving_states=None, qos_states=None, led_states=None):
+    devices = {MAC: {"same_network": True}}
     return types.SimpleNamespace(
         hass=hass,
         hp=MagicMock(),
+        devices=devices,
+        is_member_adapter=lambda mac: device_membership(devices.get(mac)) == MEMBER,
         power_saving_states=power_saving_states if power_saving_states is not None else {},
         qos_states=qos_states if qos_states is not None else {},
         led_states=led_states if led_states is not None else {},
@@ -85,6 +89,32 @@ class TestCoordinatorPowerSaving(IsolatedAsyncioTestCase):
 
         self.assertFalse(result)
         self.assertNotIn(MAC, fake.power_saving_states)
+
+
+    async def test_all_controls_refuse_neighbour_station(self):
+        fake = _fake(_FakeHass(result=True))
+        fake.devices[MAC] = {
+            "same_network": False,
+            "tx_rate": 0,
+            "rx_rate": 0,
+        }
+
+        self.assertFalse(
+            await TpLinkPowerlineCoordinator.async_set_led(fake, MAC, True)
+        )
+        self.assertFalse(
+            await TpLinkPowerlineCoordinator.async_set_power_saving(fake, MAC, True)
+        )
+        self.assertFalse(
+            await TpLinkPowerlineCoordinator.async_set_qos_priority(fake, MAC, "gaming")
+        )
+        self.assertFalse(
+            await TpLinkPowerlineCoordinator.async_restart_adapter(fake, MAC)
+        )
+        fake.hp.set_led.assert_not_called()
+        fake.hp.set_power_saving.assert_not_called()
+        fake.hp.set_qos_priority.assert_not_called()
+        fake.hp.restart.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
