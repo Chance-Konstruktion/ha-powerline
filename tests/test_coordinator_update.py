@@ -20,7 +20,12 @@ MAC_B = "AA:BB:CC:DD:EE:02"
 
 
 def _make_device(mac, tx=100, rx=50):
-    return {"mac": mac, "tx_rate": tx, "rx_rate": rx}
+    return {
+        "mac": mac,
+        "same_network": True,
+        "tx_rate": tx,
+        "rx_rate": rx,
+    }
 
 
 class _FakeBus:
@@ -90,6 +95,7 @@ def _build_coordinator(discover_result, state_result=None):
     coord._known_macs = set()
     coord._missed_polls = {}
     coord._new_device_callbacks = []
+    coord._entity_macs = set()
     coord.led_states = {}
     coord.power_saving_states = {}
     coord.qos_states = {}

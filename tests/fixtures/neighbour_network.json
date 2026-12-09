@@ -1,0 +1,41 @@
+{
+  "description": "Issue #20: three local Broadcom HomePlug stations and one station from a foreign network",
+  "own_snid": 7,
+  "devices": [
+    {
+      "mac": "AA:BB:CC:DD:EE:13",
+      "tei": 13,
+      "snid": 7,
+      "same_network": true,
+      "_broadcom_discovered": true,
+      "tx_rate": 700,
+      "rx_rate": 620
+    },
+    {
+      "mac": "AA:BB:CC:DD:EE:14",
+      "tei": 14,
+      "snid": 7,
+      "same_network": true,
+      "_broadcom_discovered": true,
+      "tx_rate": 450,
+      "rx_rate": 410
+    },
+    {
+      "mac": "AA:BB:CC:DD:EE:15",
+      "tei": 15,
+      "snid": 7,
+      "same_network": true,
+      "_broadcom_discovered": true,
+      "tx_rate": 520,
+      "rx_rate": 480
+    },
+    {
+      "mac": "AA:BB:CC:DD:EE:01",
+      "tei": 1,
+      "snid": 0,
+      "same_network": false,
+      "tx_rate": 0,
+      "rx_rate": 0
+    }
+  ]
+}
