@@ -602,6 +602,10 @@
           stroke-linejoin: round;
         }
         .node { cursor: pointer; }
+        .neighbour-ring {
+          fill: none; stroke: var(--secondary-text-color, #777);
+          stroke-width: 2; stroke-dasharray: 4 3; opacity: 0.95;
+        }
         .adapter-body { filter: drop-shadow(0 8px 11px rgba(0, 0, 0, 0.32)); }
         .adapter-photo { pointer-events: none; }
         .adapter-aura { fill: currentColor; opacity: 0.16; filter: blur(7px); }
