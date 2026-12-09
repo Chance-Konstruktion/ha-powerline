@@ -441,7 +441,7 @@ class TestAdapterOnline(IsolatedAsyncioTestCase):
     def test_known_device_without_flag_defaults_online(self):
         # Before the first poll a device has no _online flag yet.
         coord = _build_coordinator(discover_result=[])
-        coord.devices = {MAC_A: {"mac": MAC_A}}
+        coord.devices = {MAC_A: {"mac": MAC_A, "same_network": True}}
         self.assertTrue(coord.adapter_online(MAC_A))
 
 

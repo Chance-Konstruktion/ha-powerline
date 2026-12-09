@@ -178,7 +178,7 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         mac = normalize_mac(mac)
         self.devices.pop(mac, None)
         self._known_macs.discard(mac)
-        self._entity_macs.discard(mac)
+        getattr(self, "_entity_macs", set()).discard(mac)
         self._missed_polls.pop(mac, None)
         self.led_states.pop(mac, None)
         self.power_saving_states.pop(mac, None)

@@ -78,8 +78,8 @@ class TopologyManager:
                     self._record_event("station_unknown_seen", timestamp, mac=mac)
             elif membership == MEMBER:
                 if previous is None or previous_membership != MEMBER:
+                    new_adapters.append(mac)
                     if node["online"]:
-                        new_adapters.append(mac)
                         self._record_event("adapter_online", timestamp, mac=mac)
                 elif not previous.get("online", True) and node["online"]:
                     self._record_event("adapter_online", timestamp, mac=mac)

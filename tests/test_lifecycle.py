@@ -221,6 +221,7 @@ class TestSetupEntry(IsolatedAsyncioTestCase):
         self.assertEqual(
             [{
                 "mac": discovered["mac"],
+                "membership": "member",
                 "manufacturer": "Broadcom",
                 "model": "Powerline Adapter",
                 "firmware_ver": "1.2.3",
@@ -248,7 +249,11 @@ class TestSetupEntry(IsolatedAsyncioTestCase):
         callback([discovered])
 
         self.assertEqual(
-            [{"mac": discovered["mac"], "model": "Second Adapter"}],
+            [{
+                "mac": discovered["mac"],
+                "membership": "member",
+                "model": "Second Adapter",
+            }],
             entry.data["devices"],
         )
         self.assertEqual(1, len(hass.config_updates))

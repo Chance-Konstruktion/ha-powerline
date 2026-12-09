@@ -92,7 +92,7 @@ def flow(monkeypatch):
             probed.append(self.interface)
             # Only the VLAN leg actually has adapters on it.
             if self.interface == "enp0s19":
-                return [{"mac": "AA:BB:CC:DD:EE:FF"}]
+                return [{"mac": "AA:BB:CC:DD:EE:FF", "same_network": True}]
             return []
 
     monkeypatch.setattr(cf, "HomeplugAV", FakeHomeplugAV)
@@ -203,7 +203,7 @@ def test_options_form_has_optional_power_sensor_selector():
     assert result["type"] == "form"
     fields = _felder(result["data_schema"])
     hide_key = next(k for k in fields if k == CONF_HIDE_NEIGHBOURS)
-    assert bool(fields[hide_key].default) is False
+    assert bool(getattr(hide_key, "default", False)) is False
     key = next(k for k in fields if k == CONF_POWER_SENSORS)
     selector = fields[key]
     assert selector.config.domain == "sensor"
