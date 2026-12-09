@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .const import MANUFACTURER, get_mac, normalize_mac, vendor_for_mac
+from .membership import MEMBER, NEIGHBOUR, UNKNOWN, device_membership
 
 DEFAULT_OFFLINE_RETENTION_SECONDS = 3600
 
@@ -58,14 +59,32 @@ class TopologyManager:
             seen_macs.add(mac)
             node = self._node_from_device(mac, dev, cco, timestamp)
             previous = self._nodes.get(mac)
-            if previous is None:
-                new_adapters.append(mac)
-                if node["online"]:
+            previous_membership = (
+                previous.get("membership", UNKNOWN) if previous else None
+            )
+            membership = node["membership"]
+
+            if membership == NEIGHBOUR:
+                if (
+                    previous is None
+                    or previous_membership != NEIGHBOUR
+                    or (not previous.get("online", True) and node["online"])
+                ):
+                    self._record_event("neighbour_seen", timestamp, mac=mac)
+                elif previous.get("online", True) and not node["online"]:
+                    self._record_event("neighbour_offline", timestamp, mac=mac)
+            elif membership == UNKNOWN:
+                if previous is None or previous_membership != UNKNOWN:
+                    self._record_event("station_unknown_seen", timestamp, mac=mac)
+            elif membership == MEMBER:
+                if previous is None or previous_membership != MEMBER:
+                    if node["online"]:
+                        new_adapters.append(mac)
+                        self._record_event("adapter_online", timestamp, mac=mac)
+                elif not previous.get("online", True) and node["online"]:
                     self._record_event("adapter_online", timestamp, mac=mac)
-            elif not previous.get("online", True) and node["online"]:
-                self._record_event("adapter_online", timestamp, mac=mac)
-            elif previous.get("online", True) and not node["online"]:
-                self._record_event("adapter_offline", timestamp, mac=mac)
+                elif previous.get("online", True) and not node["online"]:
+                    self._record_event("adapter_offline", timestamp, mac=mac)
             if not node["online"]:
                 # Keep the last known metadata but don't refresh last_update,
                 # so retention eventually drops adapters that stay gone.
@@ -80,7 +99,10 @@ class TopologyManager:
                 continue
             if node.get("online", True):
                 node["online"] = False
-                self._record_event("adapter_offline", timestamp, mac=mac)
+                if node.get("membership") == MEMBER:
+                    self._record_event("adapter_offline", timestamp, mac=mac)
+                elif node.get("membership") == NEIGHBOUR:
+                    self._record_event("neighbour_offline", timestamp, mac=mac)
             last_update = datetime.fromisoformat(node["last_update"])
             if (
                 timestamp - last_update
@@ -91,7 +113,9 @@ class TopologyManager:
         self._new_adapters = sorted(new_adapters)
 
         online_macs = sorted(
-            mac for mac, node in self._nodes.items() if node.get("online")
+            mac
+            for mac, node in self._nodes.items()
+            if node.get("online") and node.get("membership") == MEMBER
         )
         old_edges = self._edges
         self._edges = self._build_edges(devices, links or {}, online_macs, cco,
@@ -122,6 +146,8 @@ class TopologyManager:
     def _cco_mac(devices: dict[str, dict[str, Any]]) -> str:
         """The network's Central Coordinator, if any adapter reported one."""
         for dev in devices.values():
+            if device_membership(dev) != MEMBER:
+                continue
             cco = dev.get("cco_mac")
             if cco:
                 return normalize_mac(cco)
@@ -131,6 +157,7 @@ class TopologyManager:
     def _node_from_device(
         mac: str, dev: dict[str, Any], cco: str, timestamp: datetime
     ) -> dict[str, Any]:
+        membership = device_membership(dev)
         return {
             "mac": mac,
             "name": dev.get("name") or dev.get("alias") or mac,
@@ -138,8 +165,13 @@ class TopologyManager:
             "model": dev.get("model") or "",
             "firmware": dev.get("firmware_ver") or dev.get("firmware") or "",
             "chipset": dev.get("chipset") or "",
-            "role": "CCo" if cco and mac == cco else
-                    ("Station" if cco else "unknown"),
+            "role": (
+                ("CCo" if mac == cco else "Station")
+                if membership == MEMBER and cco
+                else "unknown"
+            ),
+            "membership": membership,
+            "same_network": dev.get("same_network"),
             "online": bool(dev.get("_online", True)),
             "last_update": timestamp.isoformat(),
         }
@@ -281,10 +313,11 @@ class TopologyManager:
     def _analysis(
         self, nodes: list[dict[str, Any]], edges: list[dict[str, Any]]
     ) -> dict[str, Any]:
-        offline = sorted(node["mac"] for node in nodes if not node["online"])
+        members = [node for node in nodes if node.get("membership") == MEMBER]
+        offline = sorted(node["mac"] for node in members if not node["online"])
         rated = [e for e in edges if e["average_rate"] > 0]
         worst = min(rated, key=lambda e: e["average_rate"], default=None)
-        online = [node["mac"] for node in nodes if node["online"]]
+        online = [node["mac"] for node in members if node["online"]]
         return {
             "worst_link": dict(worst) if worst else None,
             "best_adapter": self._best_adapter(online, edges),

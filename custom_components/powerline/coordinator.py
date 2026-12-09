@@ -28,6 +28,7 @@ from .const import (
     normalize_mac,
 )
 from .history import TopologyHistory
+from .membership import MEMBER, device_membership
 from .topology import TopologyManager
 
 _LOGGER = logging.getLogger(__name__)
@@ -97,6 +98,9 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._missed_polls: dict[str, int] = {}
         self._new_device_callbacks: list[Callable[[list[dict[str, Any]]], None]] = []
         self._new_link_callbacks: list[Callable[[list[dict[str, Any]]], None]] = []
+        # MACs for which member entities have already been announced. A
+        # neighbour/unknown station can become a member on a later poll.
+        self._entity_macs: set[str] = set()
         # Each platform shares the set of MACs it has already created entities
         # for. forget_device() clears a MAC from all of them so a rediscovered
         # adapter gets fresh entities instead of being silently skipped.
@@ -109,6 +113,7 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.alerts = TopologyAlerts()
         # Set by __init__.py from the config entry options / HA Store.
         self.alerts_enabled = True
+        self.hide_neighbours = False
         self.history_store = None
         # Selected power entities are read from Recorder only; correlation data
         # is intentionally not persisted by this integration.
@@ -171,6 +176,7 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         mac = normalize_mac(mac)
         self.devices.pop(mac, None)
         self._known_macs.discard(mac)
+        self._entity_macs.discard(mac)
         self._missed_polls.pop(mac, None)
         self.led_states.pop(mac, None)
         self.power_saving_states.pop(mac, None)
@@ -186,7 +192,16 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         values. Unknown MACs (never polled) return False, not online.
         """
         dev = self.devices.get(mac)
-        return bool(dev.get("_online", True)) if dev else False
+        return bool(
+            dev
+            and device_membership(dev) == MEMBER
+            and dev.get("_online", True)
+        )
+
+    def is_member_adapter(self, mac: str) -> bool:
+        """Whether a MAC has positive evidence of membership in this network."""
+        device = getattr(self, "devices", {}).get(mac)
+        return device_membership(device) == MEMBER
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Full discovery + stats every poll cycle."""
@@ -228,6 +243,8 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # adds to it (same reasoning as _record_poll_result below).
             if not hasattr(self, "_states_pending"):
                 self._states_pending = set(self.devices)
+            if not hasattr(self, "_entity_macs"):
+                self._entity_macs = set()
 
             for dev in discovered:
                 mac = get_mac(dev)
@@ -239,15 +256,24 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else:
                     self.devices[mac] = dev
                     self._states_pending.add(mac)
-                    self.led_states.setdefault(mac, True)
-                    self.power_saving_states.setdefault(mac, False)
-                    self.qos_states.setdefault(mac, "internet")
-                    _LOGGER.info("New Powerline adapter discovered: %s (FW: %s)",
-                                 mac, dev.get("firmware_ver", "?"))
 
                 if mac not in self._known_macs:
                     self._known_macs.add(mac)
-                    new_devices.append(dev)
+                    _LOGGER.info(
+                        "New HomePlug station discovered: %s (membership=%s)",
+                        mac,
+                        device_membership(self.devices[mac]),
+                    )
+
+                current = self.devices[mac]
+                if device_membership(current) == MEMBER:
+                    self.led_states.setdefault(mac, True)
+                    self.power_saving_states.setdefault(mac, False)
+                    self.qos_states.setdefault(mac, "internet")
+                    if mac not in self._entity_macs:
+                        self._entity_macs.add(mac)
+                        self._states_pending.add(mac)
+                        new_devices.append(current)
 
             state_query_error: str | None = None
 
@@ -255,8 +281,12 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # whose real state has not been read yet. A failed query is
             # retried on the next poll (defaults apply meanwhile), and
             # adapters discovered after the first poll are queried too (#9 M2).
-            pending = {mac for mac in self._states_pending
-                       if mac in self.devices}
+            pending = {
+                mac
+                for mac in self._states_pending
+                if mac in self.devices
+                and device_membership(self.devices[mac]) == MEMBER
+            }
             if pending:
                 try:
                     queried = await self.hass.async_add_executor_job(
@@ -291,8 +321,11 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self.qos_states.setdefault(mac, "internet")
                     # Keep pending: the next poll retries (#9 M2).
 
-            # Ensure all devices have state entries
-            for mac in self.devices:
+            # Only confirmed members get control state; neighbour and
+            # unknown stations must never acquire LED/QoS configuration.
+            for mac, device in self.devices.items():
+                if device_membership(device) != MEMBER:
+                    continue
                 self.led_states.setdefault(mac, True)
                 self.power_saving_states.setdefault(mac, False)
                 self.qos_states.setdefault(mac, "internet")
@@ -322,11 +355,22 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     except Exception:
                         _LOGGER.exception("Error in new device callback")
 
-            # Build output data
-            online_devices = {m: d for m, d in self.devices.items() if d.get("_online", True)}
+            # Membership is independent of whether a station answered this
+            # poll. Keep every station in plc_devices/topology, but only
+            # confirmed members participate in adapter counts and health.
+            member_devices = {
+                mac: dev
+                for mac, dev in self.devices.items()
+                if device_membership(dev) == MEMBER
+            }
+            online_devices = {
+                mac: dev
+                for mac, dev in member_devices.items()
+                if dev.get("_online", True)
+            }
 
             plc_rates: dict[str, dict[str, int]] = {}
-            for mac, dev in self.devices.items():
+            for mac, dev in member_devices.items():
                 plc_rates[mac] = {
                     "tx": dev.get("tx_rate", 0),
                     "rx": dev.get("rx_rate", 0),
@@ -342,8 +386,16 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     links.append((min(rates), mac))
             slowest = min(links) if links else None
 
-            total = len(self.devices)
+            total = len(member_devices)
             online = len(online_devices)
+            neighbour_count = sum(
+                1 for device in self.devices.values()
+                if device_membership(device) == "neighbour"
+            )
+            unknown_count = sum(
+                1 for device in self.devices.values()
+                if device_membership(device) == "unknown"
+            )
             # Network has a problem if nothing is reachable, or a known adapter
             # that we have seen before is currently offline.
             network_problem = online == 0 or online < total
@@ -390,6 +442,8 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "plc_devices": self.devices,
                 "plc_device_count": online,
                 "plc_device_count_total": total,
+                "plc_neighbour_count": neighbour_count,
+                "plc_unknown_station_count": unknown_count,
                 "plc_rates": plc_rates,
                 "slowest_link": slowest[0] if slowest else None,
                 "slowest_link_mac": slowest[1] if slowest else None,
@@ -468,6 +522,8 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "chipset": device.get("chipset") or getattr(self.hp, "_chipset", None),
                 "tx_rate": device.get("tx_rate", 0),
                 "rx_rate": device.get("rx_rate", 0),
+                "same_network": device.get("same_network"),
+                "membership": device_membership(device),
             })
 
         self.poll_history.append({
@@ -641,6 +697,7 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "link_slow",
             "adapter_removed",
             "adapter_new",
+            "neighbour_seen",
             "link_cause",
             "consumer_correlation",
         }:
@@ -675,6 +732,12 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     language, "adapter_new", name=name, mac=alert["mac"]
                 )
                 notification_id = f"powerline_new_{alert['mac']}"
+            elif kind == "neighbour_seen":
+                name = self._adapter_name(alert["mac"])
+                text = alert_notification_text(
+                    language, "neighbour_seen", name=name, mac=alert["mac"]
+                )
+                notification_id = f"powerline_neighbour_{alert['mac']}"
             elif kind == "consumer_correlation":
                 source = self._adapter_name(alert["source"])
                 destination = self._adapter_name(alert["destination"])
@@ -729,6 +792,9 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_set_led(self, mac: str, on: bool) -> bool:
         """Set LED on a specific adapter (by MAC)."""
+        if not self.is_member_adapter(mac):
+            _LOGGER.warning("Refusing LED control for non-member station %s", mac)
+            return False
         try:
             result = await asyncio.wait_for(
                 self.hass.async_add_executor_job(self.hp.set_led, mac, on),
@@ -746,6 +812,9 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_restart_adapter(self, mac: str) -> bool:
         """Reboot an adapter (soft restart via VS_RS_DEV)."""
+        if not self.is_member_adapter(mac):
+            _LOGGER.warning("Refusing restart for non-member station %s", mac)
+            return False
         try:
             result = await asyncio.wait_for(
                 self.hass.async_add_executor_job(self.hp.restart, mac),
@@ -770,7 +839,11 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         we reflect the requested state for every adapter and log how many
         explicitly confirmed. The real state is re-read on the next restart.
         """
-        macs = list(self.devices.keys())
+        macs = [
+            mac
+            for mac, device in self.devices.items()
+            if device_membership(device) == MEMBER
+        ]
         if not macs:
             _LOGGER.warning("All LEDs %s: no adapters known yet",
                             "on" if on else "off")
@@ -790,6 +863,9 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_set_power_saving(self, mac: str, on: bool) -> bool:
         """Set power saving mode on a specific adapter (by MAC)."""
+        if not self.is_member_adapter(mac):
+            _LOGGER.warning("Refusing power-saving control for non-member station %s", mac)
+            return False
         try:
             result = await asyncio.wait_for(
                 self.hass.async_add_executor_job(self.hp.set_power_saving, mac, on),
@@ -807,6 +883,9 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_set_qos_priority(self, mac: str, priority: str) -> bool:
         """Set QoS priority on a specific adapter (by MAC)."""
+        if not self.is_member_adapter(mac):
+            _LOGGER.warning("Refusing QoS control for non-member station %s", mac)
+            return False
         try:
             result = await asyncio.wait_for(
                 self.hass.async_add_executor_job(self.hp.set_qos_priority, mac, priority),
