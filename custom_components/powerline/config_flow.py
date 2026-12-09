@@ -49,6 +49,7 @@ from .const import (
 from . import tplink_web
 from .homeplug import HomeplugAV, find_interface, is_available, list_interfaces
 from .remote import ProbeError, RemoteHomeplug, normalize_probe_url
+from .membership import MEMBER, device_membership
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -162,7 +163,12 @@ class TpLinkPowerlineConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Step 2: Show discovered devices, user confirms."""
         if user_input is not None:
-            count = len(self._discovered)
+            for dev in self._discovered:
+                dev["membership"] = device_membership(dev)
+            count = sum(
+                1 for dev in self._discovered
+                if device_membership(dev) == MEMBER
+            )
             title = "Powerline"
 
             return self.async_create_entry(
@@ -175,14 +181,21 @@ class TpLinkPowerlineConfigFlow(ConfigFlow, domain=DOMAIN):
                 },
             )
 
-        # Show what we found
+        # Show all detected stations, but label membership and count members
+        # only. Neighbours remain available for the topology/diagnostic view.
+        member_count = sum(
+            1 for dev in self._discovered
+            if device_membership(dev) == MEMBER
+        )
         device_lines = []
         for dev in self._discovered:
+            membership = device_membership(dev)
+            dev["membership"] = membership
             mac = dev.get("mac", dev.get("plcmac", "?"))
             fw = dev.get("firmware_ver", "")
             tx = dev.get("tx_rate", 0)
             rx = dev.get("rx_rate", 0)
-            info = f"MAC: {mac}"
+            info = f"[{membership}] MAC: {mac}"
             if fw:
                 info += f" | FW: {fw}"
             if tx or rx:
@@ -196,7 +209,7 @@ class TpLinkPowerlineConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema({}),
             description_placeholders={
                 "devices": description,
-                "count": str(len(self._discovered)),
+                "count": str(member_count),
             },
         )
 
