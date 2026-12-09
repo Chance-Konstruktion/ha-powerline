@@ -9,6 +9,17 @@ NEIGHBOUR = "neighbour"
 UNKNOWN = "unknown"
 
 
+def member_devices(devices: Any) -> list[dict[str, Any]]:
+    """Return only devices with positive evidence of local network membership."""
+    if not isinstance(devices, (list, tuple)):
+        return []
+    return [
+        device
+        for device in devices
+        if isinstance(device, dict) and device_membership(device) == MEMBER
+    ]
+
+
 def device_membership(device: Any) -> str:
     """Return whether a discovered station belongs to this PLC network.
 

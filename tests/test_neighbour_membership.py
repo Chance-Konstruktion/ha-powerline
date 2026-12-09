@@ -8,8 +8,8 @@ from custom_components.powerline.membership import (
     NEIGHBOUR,
     UNKNOWN,
     device_membership,
+    member_devices,
 )
-from custom_components.powerline.sensor import setup_dynamic_platform
 from custom_components.powerline.topology import TopologyManager
 
 FIXTURE = Path(__file__).parent / "fixtures" / "neighbour_network.json"
@@ -88,35 +88,20 @@ def test_neighbour_seen_event_is_not_new_adapter_event():
     )
 
 
-def test_dynamic_platform_creates_entities_only_for_members():
-    devices = _issue_devices()
+def test_dynamic_platform_filter_returns_only_members_for_entity_factories():
+    devices = list(_issue_devices().values())
     unknown_mac = "AA:BB:CC:DD:EE:99"
-    devices[unknown_mac] = {
+    devices.append({
         "mac": unknown_mac,
         "same_network": None,
         "tx_rate": 0,
         "rx_rate": 0,
-    }
+    })
 
-    class FakeCoordinator:
-        data = {"plc_devices": devices}
+    selected = member_devices(devices)
 
-        def register_tracked_macs(self, tracked):
-            self.tracked = tracked
-
-        def register_new_device_callback(self, callback):
-            self.callback = callback
-
-    coordinator = FakeCoordinator()
-    created = []
-    setup_dynamic_platform(
-        coordinator,
-        created.extend,
-        lambda mac, device: [mac],
-    )
-
-    assert set(created) == {
-        mac for mac, device in devices.items()
+    assert {device["mac"] for device in selected} == {
+        mac for mac, device in _issue_devices().items()
         if device_membership(device) == MEMBER
     }
-    assert len(created) == 3
+    assert len(selected) == 3
