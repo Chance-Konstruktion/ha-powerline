@@ -529,6 +529,10 @@ def _migrate_old_status_entities(hass: HomeAssistant, entry: ConfigEntry) -> Non
     In v4.0.x the online status was a sensor with unique_id 'plc_{mac}_online'.
     Since v4.1.0 this is a binary_sensor with the same unique_id.
     Remove the old sensor entity so the binary_sensor can take its place.
+
+    Only the per-adapter ids ('plc_{mac}_online') are old. The network
+    sensor 'tplink_plc_adapters_online' also ends in '_online' but is
+    current; removing it threw away its user name and area on every start.
     """
     ent_reg = er.async_get(hass)
     entries = er.async_entries_for_config_entry(ent_reg, entry.entry_id)
@@ -536,6 +540,7 @@ def _migrate_old_status_entities(hass: HomeAssistant, entry: ConfigEntry) -> Non
         if (
             entity.domain == "sensor"
             and entity.unique_id
+            and entity.unique_id.startswith("plc_")
             and entity.unique_id.endswith("_online")
         ):
             _LOGGER.info(
