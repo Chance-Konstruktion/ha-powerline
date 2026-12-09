@@ -49,6 +49,7 @@ from .alert_translations import async_preload_catalogs
 from .config_flow import web_access_entries
 from .coordinator import TpLinkPowerlineCoordinator
 from .homeplug import is_available
+from .membership import device_membership
 from .registry import device_for_mac
 
 _LOGGER = logging.getLogger(__name__)
@@ -103,7 +104,12 @@ def _persist_discovered_devices(
 
         # Do not persist poll data such as tx/rx rates or _online. Those values
         # are runtime observations and must be refreshed after a restart.
-        snapshot = {"mac": mac}
+        snapshot = {
+            "mac": mac,
+            "membership": device_membership(device),
+        }
+        if isinstance(device.get("same_network"), bool):
+            snapshot["same_network"] = device["same_network"]
         for key in ("manufacturer", "model", "firmware_ver"):
             value = device.get(key)
             if isinstance(value, str) and value:
