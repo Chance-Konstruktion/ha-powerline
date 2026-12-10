@@ -703,6 +703,15 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
         entry.options.get(CONF_HIDE_NEIGHBOURS, DEFAULT_HIDE_NEIGHBOURS)
     )
 
+    # Raw frame capture follows the option live (#22): switching it on starts
+    # recording immediately, switching it off also discards the frames already
+    # held in the transport buffer. The remote probe transport has no capture,
+    # so guard like the coordinator does at setup.
+    if hasattr(coordinator.hp, "set_raw_frame_capture"):
+        coordinator.hp.set_raw_frame_capture(
+            bool(entry.options.get(CONF_RAW_FRAMES, DEFAULT_RAW_FRAMES))
+        )
+
     new_power_sensors = list(entry.options.get(CONF_POWER_SENSORS, []) or [])
     if new_power_sensors != coordinator.power_sensors:
         coordinator.power_sensors = new_power_sensors

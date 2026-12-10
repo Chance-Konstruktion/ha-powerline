@@ -12,12 +12,14 @@ from unittest import IsolatedAsyncioTestCase
 import custom_components.powerline as integration
 from custom_components.powerline.const import (
     CONF_PROBE_URL,
+    CONF_RAW_FRAMES,
     CONF_SCAN_INTERVAL,
     CONF_SIDEBAR_PANEL,
     CONF_SPATIAL_HUB,
     CONF_TOPOLOGY_ALERTS,
     DOMAIN,
 )
+from custom_components.powerline.homeplug._base import _HomeplugBase
 from custom_components.powerline.membership import MEMBER, NEIGHBOUR
 
 # conftest.py stubs homeassistant.const before this module is collected.
@@ -47,6 +49,7 @@ def _coordinator():
         _consumer_alerted=set(),
         _last_consumer_analysis=None,
         alerts_enabled=True,
+        hp=_HomeplugBase(interface="fake0"),
     )
 
 
@@ -81,6 +84,31 @@ class TestOptionsListener(IsolatedAsyncioTestCase):
 
         self.assertEqual(timedelta(seconds=45), coordinator.update_interval)
         self.assertFalse(coordinator.alerts_enabled)
+
+    async def test_options_update_toggles_raw_frame_capture_live(self):
+        """(#22) The raw_frames option must reach the transport immediately:
+        switching it on starts capturing, switching it off also discards the
+        frames already held (set_raw_frame_capture clears the buffer)."""
+        hass = _FakeHass()
+        coordinator = _coordinator()
+        hass.data[DOMAIN] = {"entry-1": coordinator}
+
+        entry = _entry({CONF_RAW_FRAMES: True, CONF_SPATIAL_HUB: False})
+        await integration._async_options_updated(hass, entry)
+        self.assertTrue(coordinator.hp._raw_frame_capture_enabled)
+
+        frame = (
+            bytes.fromhex("02504c4200fe") + bytes.fromhex("02504c420001")
+            + (0x88E1).to_bytes(2, "big") + bytes((1,))
+            + (0x0015).to_bytes(2, "little") + bytes(2)
+        )
+        coordinator.hp._record_raw_frame(frame)
+        self.assertEqual(len(coordinator.hp.raw_frame_snapshot()), 1)
+
+        entry = _entry({CONF_RAW_FRAMES: False, CONF_SPATIAL_HUB: False})
+        await integration._async_options_updated(hass, entry)
+        self.assertFalse(coordinator.hp._raw_frame_capture_enabled)
+        self.assertEqual(coordinator.hp.raw_frame_snapshot(), ())
 
     async def test_options_update_for_unloaded_entry_is_ignored(self):
         """(#9 K3) Options/data changes arriving for a not-loaded entry (e.g.
