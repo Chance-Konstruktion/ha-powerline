@@ -9,6 +9,7 @@ from custom_components.powerline.const import (
     CONF_INTERFACE,
     CONF_HIDE_NEIGHBOURS,
     CONF_POWER_SENSORS,
+    CONF_RAW_FRAMES,
     INTERFACE_AUTO,
     INTERFACE_PROBE,
 )
@@ -207,6 +208,11 @@ def test_options_form_has_optional_power_sensor_selector():
     if callable(default):
         default = default()
     assert default is False
+    raw_key = next(k for k in fields if k == CONF_RAW_FRAMES)
+    raw_default = getattr(raw_key, "default", False)
+    if callable(raw_default):
+        raw_default = raw_default()
+    assert raw_default is False
     key = next(k for k in fields if k == CONF_POWER_SENSORS)
     selector = fields[key]
     assert selector.config.domain == "sensor"

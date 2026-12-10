@@ -271,3 +271,78 @@ def test_diagnostics_version_comes_from_the_loaded_integration():
 
     assert diagnostics["integration"]["domain"] == "powerline"
     assert diagnostics["integration"]["version"] == "42.0-test"
+
+
+def test_raw_frame_types_mask_foreign_addresses_and_network_ids():
+    """Each documented response layout masks foreign addresses, not just known devices."""
+    from custom_components.powerline.diagnostics import _safe_raw_frames
+
+    source = bytes.fromhex("02504c420001")
+    foreign_mac = bytes.fromhex("deadc0ffee01")
+    foreign_nid = bytes.fromhex("11223344556677")
+    destination = foreign_mac
+
+    def hpav(mmtype: int, payload: bytes, oui: bytes = b"") -> bytes:
+        return (
+            destination + source + bytes.fromhex("88e1")
+            + bytes((1,)) + mmtype.to_bytes(2, "little") + bytes(2)
+            + oui + payload
+        )
+
+    def mx(mmtype: int, payload: bytes) -> bytes:
+        return (
+            destination + source + bytes.fromhex("8912")
+            + bytes((2,)) + mmtype.to_bytes(2, "little") + bytes(2)
+            + bytes.fromhex("001f84") + bytes((1,)) + payload
+        )
+
+    # CC_DISCOVER_LIST.CNF: one 12-byte station record.
+    discover = hpav(
+        0x0015,
+        bytes((1,)) + foreign_mac + foreign_nid[:6] + foreign_nid[6:],
+    )
+    # Status indication: preserve eight state/rate bytes; redact unknown extension.
+    status = mx(0x6046, bytes(8) + foreign_nid)
+    # Broadcom station-stat rows plus an unknown firmware extension.
+    nw_stats = mx(0xA02D, bytes((1,)) + foreign_mac + bytes(4) + foreign_nid)
+    link_stats = mx(0xA033, bytes((1,)) + foreign_mac + bytes(4) + foreign_nid)
+    # Station Info: three-byte prefix, MAC, rate pair, then opaque tail.
+    station_info = mx(0xA04D, bytes(3) + foreign_mac + bytes(4) + foreign_nid)
+    # QCA NW_STATS: OUI, count, MAC/rates, then opaque firmware extension.
+    qca_stats = hpav(0xA049, bytes((1,)) + foreign_mac + bytes(4) + foreign_nid, bytes.fromhex("00b052"))
+    # A029 first network record: NID, SNID, TEI, role, CCo MAC, flag.
+    nw_info = mx(
+        0xA029,
+        bytes((1,)) + foreign_nid + bytes((7, 1, 0)) + foreign_mac + bytes((0,))
+        + bytes((0,)),
+    )
+    # A075 is deliberately opaque: mask all payload bytes as layout may move.
+    qca_extended = hpav(
+        0xA075, foreign_mac + foreign_nid + bytes.fromhex("aabbccddeeff"),
+        bytes.fromhex("00b052"),
+    )
+
+    samples = [
+        ("0x0015", discover, True),
+        ("0x6046", status, True),
+        ("0xA02D", nw_stats, True),
+        ("0xA033", link_stats, True),
+        ("0xA04D", station_info, True),
+        ("0xA049", qca_stats, True),
+        ("0xA029", nw_info, True),
+        ("0xA075", qca_extended, True),
+    ]
+    ids = {":".join(f"{part:02X}" for part in source): "adapter_01"}
+
+    for frame_type, frame, carries_nid in samples:
+        hp = SimpleNamespace(
+            raw_frame_snapshot=lambda frame=frame: (
+                {"timestamp": 1.0, "frame": frame},
+            )
+        )
+        exported = _safe_raw_frames(hp, ids, [])
+        frame_hex = exported["frames_by_adapter"]["adapter_01"][0]["frame_hex"]
+        assert foreign_mac.hex() not in frame_hex, frame_type
+        if carries_nid:
+            assert foreign_nid.hex() not in frame_hex, frame_type
+

@@ -21,6 +21,7 @@ from .const import (
     CONF_INTERFACE,
     CONF_HIDE_NEIGHBOURS,
     CONF_POWER_SENSORS,
+    CONF_RAW_FRAMES,
     CONF_PROBE_TOKEN,
     CONF_PROBE_URL,
     CONF_SPATIAL_HUB,
@@ -34,6 +35,7 @@ from .const import (
     CONF_WEB_PASSWORD,
     CONF_WEB_REMOVE,
     DEFAULT_SPATIAL_HUB,
+    DEFAULT_RAW_FRAMES,
     DEFAULT_HIDE_NEIGHBOURS,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SIDEBAR_PANEL,
@@ -341,6 +343,9 @@ class TpLinkPowerlineOptionsFlow(OptionsFlow):
         current_spatial = bool(
             self.config_entry.options.get(CONF_SPATIAL_HUB, DEFAULT_SPATIAL_HUB)
         )
+        current_raw_frames = bool(
+            self.config_entry.options.get(CONF_RAW_FRAMES, DEFAULT_RAW_FRAMES)
+        )
         current_hide_neighbours = bool(
             self.config_entry.options.get(
                 CONF_HIDE_NEIGHBOURS, DEFAULT_HIDE_NEIGHBOURS
@@ -366,6 +371,9 @@ class TpLinkPowerlineOptionsFlow(OptionsFlow):
                     ): bool,
                     vol.Required(
                         CONF_HIDE_NEIGHBOURS, default=current_hide_neighbours
+                    ): bool,
+                    vol.Required(
+                        CONF_RAW_FRAMES, default=current_raw_frames
                     ): bool,
                     vol.Optional(
                         CONF_POWER_SENSORS, default=current_power_sensors

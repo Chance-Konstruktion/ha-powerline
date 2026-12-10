@@ -82,6 +82,10 @@ DEFAULT_HIDE_NEIGHBOURS = False
 CONF_TOPOLOGY_ALERTS = "topology_alerts"
 DEFAULT_TOPOLOGY_ALERTS = True
 
+# Optional raw HomePlug response frames in diagnostics; opt-in and off by default.
+CONF_RAW_FRAMES = "raw_frames"
+DEFAULT_RAW_FRAMES = False
+
 # Optional correlation between Recorder power history and Powerline rates.
 CONF_POWER_SENSORS = "power_sensors"
 # Four days leave room for three complete UTC-day profiles at any analysis time.
