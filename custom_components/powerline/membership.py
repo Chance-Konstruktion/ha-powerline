@@ -58,14 +58,20 @@ def restore_legacy_membership(devices: Any) -> Any:
     Older snapshots were written only for adapters already discovered as
     local devices. Treat a missing field as legacy local membership so an
     offline adapter keeps its entities and remains part of network health.
-    A later explicit same_network=False still wins in device_membership()
-    and demotes that adapter to a neighbour.
+    A snapshot that already carries an explicit same_network=False is a
+    neighbour and is backfilled as such (#21); without that hint the
+    adapter stays a member.
     """
     if not isinstance(devices, list):
         return devices
 
     return [
-        {**device, "membership": MEMBER}
+        {
+            **device,
+            "membership": NEIGHBOUR
+            if device.get("same_network") is False
+            else MEMBER,
+        }
         if isinstance(device, dict) and "membership" not in device
         else device
         for device in devices

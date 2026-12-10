@@ -59,6 +59,17 @@ def test_legacy_snapshot_without_membership_is_restored_as_member():
     assert device_membership({**restored[0], "same_network": False}) == NEIGHBOUR
 
 
+def test_legacy_snapshot_with_false_same_network_is_restored_as_neighbour():
+    """(#21) An explicit neighbour hint wins over the legacy member backfill."""
+    old_snapshot = {"mac": "AA:BB:CC:DD:EE:21", "same_network": False}
+    unhinted = {"mac": "AA:BB:CC:DD:EE:22", "same_network": None}
+
+    restored = restore_legacy_membership([old_snapshot, unhinted])
+
+    assert restored[0]["membership"] == NEIGHBOUR
+    assert restored[1]["membership"] == MEMBER
+
+
 def test_positive_member_evidence_wins_over_negative_flag():
     assert device_membership(
         {"same_network": False, "tx_rate": 120, "rx_rate": 80}

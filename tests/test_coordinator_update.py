@@ -15,6 +15,7 @@ from custom_components.powerline.const import TOPOLOGY_EVENT, get_mac
 from custom_components.powerline.topology import TopologyManager
 from custom_components.powerline.membership import (
     MEMBER,
+    NEIGHBOUR,
     device_membership,
     member_devices,
     restore_legacy_membership,
@@ -273,6 +274,25 @@ class TestAsyncUpdateData(IsolatedAsyncioTestCase):
         await coord._async_update_data()
 
         self.assertEqual(len(callback_received), 0)
+
+    async def test_known_device_is_reported_to_seen_callback(self):
+        """(#21) A known member reported as same_network=False reaches the
+        persistence callback with its merged record."""
+        coord = _build_coordinator(discover_result=[{
+            "mac": MAC_A,
+            "same_network": False,
+            "tx_rate": 0,
+            "rx_rate": 0,
+        }])
+        _preload(coord, [{"mac": MAC_A, "membership": MEMBER}])
+        seen = []
+        coord._devices_seen_callbacks = [seen.append]
+
+        await coord._async_update_data()
+
+        self.assertEqual(1, len(seen))
+        self.assertEqual([MAC_A], [get_mac(d) for d in seen[0]])
+        self.assertEqual(NEIGHBOUR, device_membership(seen[0][0]))
 
     async def test_history_is_saved_on_a_fixed_cadence(self):
         """(#11) Store.async_delay_save debounces: with polls faster than the

@@ -51,7 +51,7 @@ from .alert_translations import async_preload_catalogs
 from .config_flow import web_access_entries
 from .coordinator import TpLinkPowerlineCoordinator
 from .homeplug import is_available
-from .membership import device_membership, restore_legacy_membership
+from .membership import UNKNOWN, device_membership, restore_legacy_membership
 from .registry import device_for_mac
 
 _LOGGER = logging.getLogger(__name__)
@@ -80,6 +80,8 @@ def _persist_discovered_devices(
 
     Only stable identity/display fields are stored. Live rates and the online
     marker are rebuilt by the next discovery, never restored as stale state.
+    Known entries are kept in sync when discovery changes their membership or
+    same_network flag (#21); missing data never changes a stored entry.
     """
     stored = entry.data.get("devices", [])
     if not isinstance(stored, list):
@@ -89,40 +91,62 @@ def _persist_discovered_devices(
         )
         return
 
-    known_macs: set[str] = set()
-    for stored_device in stored:
+    known_index: dict[str, int] = {}
+    for index, stored_device in enumerate(stored):
         if isinstance(stored_device, dict):
             mac = get_mac(stored_device)
-            if mac:
-                known_macs.add(mac)
+            if mac and mac not in known_index:
+                known_index[mac] = index
 
+    updated = list(stored)
+    changed = False
     additions: list[dict] = []
+    added_macs: set[str] = set()
     for device in devices:
         if not isinstance(device, dict):
             continue
         mac = get_mac(device)
-        if not mac or mac in known_macs:
+        if not mac or mac in added_macs:
+            continue
+
+        membership = device_membership(device)
+        same_network = device.get("same_network")
+
+        if mac in known_index:
+            index = known_index[mac]
+            current = updated[index]
+            refreshed = dict(current)
+            # An unknown result carries no evidence; it must not overwrite a
+            # stored member (e.g. an own adapter that is offline right now).
+            if membership != UNKNOWN:
+                refreshed["membership"] = membership
+            if isinstance(same_network, bool):
+                refreshed["same_network"] = same_network
+            if refreshed != current:
+                updated[index] = refreshed
+                changed = True
             continue
 
         # Do not persist poll data such as tx/rx rates or _online. Those values
         # are runtime observations and must be refreshed after a restart.
         snapshot = {
             "mac": mac,
-            "membership": device_membership(device),
+            "membership": membership,
         }
-        if isinstance(device.get("same_network"), bool):
-            snapshot["same_network"] = device["same_network"]
+        if isinstance(same_network, bool):
+            snapshot["same_network"] = same_network
         for key in ("manufacturer", "model", "firmware_ver"):
             value = device.get(key)
             if isinstance(value, str) and value:
                 snapshot[key] = value
         additions.append(snapshot)
-        known_macs.add(mac)
+        added_macs.add(mac)
+        changed = True
 
-    if additions:
+    if changed:
         hass.config_entries.async_update_entry(
             entry,
-            data={**entry.data, "devices": [*stored, *additions]},
+            data={**entry.data, "devices": [*updated, *additions]},
         )
 
 
@@ -199,6 +223,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Persist devices discovered at runtime. Register before the first refresh,
     # because that first discovery happens before entity platforms are forwarded.
     coordinator.register_new_device_callback(
+        lambda devices: _persist_discovered_devices(hass, entry, devices)
+    )
+    # Known stations whose membership changes on a later poll (#21).
+    coordinator.register_devices_seen_callback(
         lambda devices: _persist_discovered_devices(hass, entry, devices)
     )
 
