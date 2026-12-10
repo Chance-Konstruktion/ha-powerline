@@ -26,11 +26,13 @@ from .const import (
     CONF_PROBE_TOKEN,
     CONF_PROBE_URL,
     CONF_POWER_SENSORS,
+    CONF_RAW_FRAMES,
     CONF_SPATIAL_HUB,
     CONF_SCAN_INTERVAL,
     CONF_SIDEBAR_PANEL,
     CONF_TOPOLOGY_ALERTS,
     DEFAULT_SPATIAL_HUB,
+    DEFAULT_RAW_FRAMES,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SIDEBAR_PANEL,
     DEFAULT_TOPOLOGY_ALERTS,
@@ -139,7 +141,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
 
     coordinator = TpLinkPowerlineCoordinator(
-        hass, interface, initial_devices, scan_interval=scan_interval, hp=hp
+        hass,
+        interface,
+        initial_devices,
+        scan_interval=scan_interval,
+        hp=hp,
+        raw_frames_enabled=bool(entry.options.get(CONF_RAW_FRAMES, DEFAULT_RAW_FRAMES)),
     )
     coordinator.power_sensors = list(
         entry.options.get(CONF_POWER_SENSORS, []) or []

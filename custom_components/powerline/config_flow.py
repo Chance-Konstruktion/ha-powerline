@@ -22,6 +22,7 @@ from .const import (
     CONF_POWER_SENSORS,
     CONF_PROBE_TOKEN,
     CONF_PROBE_URL,
+    CONF_RAW_FRAMES,
     CONF_SPATIAL_HUB,
     CONF_SCAN_INTERVAL,
     CONF_SIDEBAR_PANEL,
@@ -33,6 +34,7 @@ from .const import (
     CONF_WEB_PASSWORD,
     CONF_WEB_REMOVE,
     DEFAULT_SPATIAL_HUB,
+    DEFAULT_RAW_FRAMES,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SIDEBAR_PANEL,
     DEFAULT_TOPOLOGY_ALERTS,
@@ -326,6 +328,9 @@ class TpLinkPowerlineOptionsFlow(OptionsFlow):
         current_spatial = bool(
             self.config_entry.options.get(CONF_SPATIAL_HUB, DEFAULT_SPATIAL_HUB)
         )
+        current_raw_frames = bool(
+            self.config_entry.options.get(CONF_RAW_FRAMES, DEFAULT_RAW_FRAMES)
+        )
 
         current_power_sensors = list(
             self.config_entry.options.get(CONF_POWER_SENSORS, []) or []
@@ -343,6 +348,9 @@ class TpLinkPowerlineOptionsFlow(OptionsFlow):
                     vol.Required(CONF_TOPOLOGY_ALERTS, default=current_alerts): bool,
                     vol.Required(
                         CONF_SPATIAL_HUB, default=current_spatial
+                    ): bool,
+                    vol.Required(
+                        CONF_RAW_FRAMES, default=current_raw_frames
                     ): bool,
                     vol.Optional(
                         CONF_POWER_SENSORS, default=current_power_sensors

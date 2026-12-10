@@ -51,6 +51,7 @@
           "sidebar_panel": "Show 'Powerline' sidebar panel (topology view)",
           "topology_alerts": "Smart alerts (slow link, adapter added/removed)",
           "spatial_hub": "Provide data to Spatial Hub (network layer on the floor plan)",
+          "raw_frames": "Rohdaten für Fehlerberichte",
           "power_sensors": "Power sensors to correlate with link rates (optional)",
           "web_access_setup": "Set up web access for a TP-Link Wi-Fi adapter (restart of the whole unit)"
         },

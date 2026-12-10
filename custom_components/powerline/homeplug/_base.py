@@ -3,6 +3,7 @@ import socket
 import struct
 import threading
 import time
+from collections import deque
 from typing import Any
 
 from .const import ETHERTYPE_HPAV, ETHERTYPE_MEDIAXTREAM, ETH_HDR, _LOGGER
@@ -24,6 +25,9 @@ class _HomeplugBase:
         self._sock_mx: socket.socket | None = None
         self._src_mac = b"\x00" * 6
         self._seq = 1
+        # Optional diagnostic capture; disabled unless the user opts in.
+        self._raw_frame_capture_enabled = False
+        self._raw_frame_responses: dict[str, deque[dict[str, Any]]] = {}
         self._chipset = "unknown"  # network-wide hint; per-adapter map below
         # Per-adapter chipset ("broadcom"/"qualcomm"), learned during discovery.
         # A network can be MIXED (AV1000/Broadcom + AV500/Qualcomm), so control,
@@ -69,6 +73,35 @@ class _HomeplugBase:
         """Record a per-adapter chipset once a protocol response identifies it."""
         if mac:
             self._chipset_by_mac[mac.upper()] = chipset
+
+    def set_raw_frame_capture(self, enabled: bool) -> None:
+        """Enable a bounded in-memory window of received response frames."""
+        self._raw_frame_capture_enabled = bool(enabled)
+        if not self._raw_frame_capture_enabled:
+            self._raw_frame_responses.clear()
+
+    def raw_frame_snapshot(self) -> tuple[dict[str, Any], ...]:
+        """Return a snapshot; callers must redact before exporting."""
+        return tuple(
+            {"adapter_mac": mac, "timestamp": item["timestamp"], "frame": bytes(item["frame"])}
+            for mac, frames in self._raw_frame_responses.items()
+            for item in frames
+        )
+
+    def _record_raw_frame(self, frame: bytes) -> None:
+        """Retain received responses, bounded to 32 frames per adapter/64 adapters."""
+        if not self._raw_frame_capture_enabled or len(frame) < ETH_HDR + 3:
+            return
+        adapter_mac = mac_to_str(frame[6:12]).upper()
+        if not adapter_mac or adapter_mac == "00:00:00:00:00:00":
+            return
+        if adapter_mac not in self._raw_frame_responses:
+            if len(self._raw_frame_responses) >= 64:
+                self._raw_frame_responses.pop(next(iter(self._raw_frame_responses)), None)
+            self._raw_frame_responses[adapter_mac] = deque(maxlen=32)
+        self._raw_frame_responses[adapter_mac].append(
+            {"timestamp": time.time(), "frame": bytes(frame)}
+        )
 
     def _next_seq(self) -> int:
         s = self._seq
@@ -150,6 +183,7 @@ class _HomeplugBase:
                 src = mac_to_str(data[6:12])
                 if expect is not None and src.upper() != expect:
                     continue
+                self._record_raw_frame(data)
                 results.append((mmtype, src, data))
                 if stop_on is not None and mmtype in stop_on:
                     break
@@ -172,6 +206,7 @@ class _HomeplugBase:
                     continue
                 mmtype = struct.unpack("<H", data[ETH_HDR+1:ETH_HDR+3])[0]
                 src = mac_to_str(data[6:12])
+                self._record_raw_frame(data)
                 results.append((mmtype, src, data))
             except socket.timeout:
                 break

@@ -21,6 +21,7 @@ from .consumer_analysis import fetch_recorder_correlations
 from .const import (
     CONSUMER_ANALYSIS_INTERVAL_SECONDS,
     CONSUMER_HISTORY_HOURS,
+    DEFAULT_RAW_FRAMES,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     TOPOLOGY_EVENT,
@@ -82,6 +83,7 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         initial_devices: list[dict[str, Any]],
         scan_interval: int = DEFAULT_SCAN_INTERVAL,
         hp: Any | None = None,
+        raw_frames_enabled: bool = DEFAULT_RAW_FRAMES,
     ) -> None:
         # ``hp`` is injected for the remote probe (see remote.py); without it
         # the adapters are talked to directly on the local interface.
@@ -90,6 +92,8 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             hp = HomeplugAV(interface)
         self.hp = hp
+        if hasattr(self.hp, "set_raw_frame_capture"):
+            self.hp.set_raw_frame_capture(raw_frames_enabled)
         self.interface = interface or self.hp.interface
         self.devices: dict[str, dict[str, Any]] = {}
         self._known_macs: set[str] = set()
