@@ -301,15 +301,15 @@ def test_raw_frame_types_mask_foreign_addresses_and_network_ids():
         0x0015,
         bytes((1,)) + foreign_mac + foreign_nid[:6] + foreign_nid[6:],
     )
-    # Status indication: address-bearing Ethernet envelope plus scalar payload.
-    status = mx(0x6046, bytes(8))
-    # Broadcom station-stat rows: one 10-byte record per station.
-    nw_stats = mx(0xA02D, bytes((1,)) + foreign_mac + bytes(4))
-    link_stats = mx(0xA033, bytes((1,)) + foreign_mac + bytes(4))
-    # Station Info: three-byte prefix followed by the station MAC.
-    station_info = mx(0xA04D, bytes(3) + foreign_mac + bytes(10))
-    # QCA NW_STATS: OUI, count, then MAC + two rate words.
-    qca_stats = hpav(0xA049, bytes((1,)) + foreign_mac + bytes(4), bytes.fromhex("00b052"))
+    # Status indication: preserve eight state/rate bytes; redact unknown extension.
+    status = mx(0x6046, bytes(8) + foreign_nid)
+    # Broadcom station-stat rows plus an unknown firmware extension.
+    nw_stats = mx(0xA02D, bytes((1,)) + foreign_mac + bytes(4) + foreign_nid)
+    link_stats = mx(0xA033, bytes((1,)) + foreign_mac + bytes(4) + foreign_nid)
+    # Station Info: three-byte prefix, MAC, rate pair, then opaque tail.
+    station_info = mx(0xA04D, bytes(3) + foreign_mac + bytes(4) + foreign_nid)
+    # QCA NW_STATS: OUI, count, MAC/rates, then opaque firmware extension.
+    qca_stats = hpav(0xA049, bytes((1,)) + foreign_mac + bytes(4) + foreign_nid, bytes.fromhex("00b052"))
     # A029 first network record: NID, SNID, TEI, role, CCo MAC, flag.
     nw_info = mx(
         0xA029,
@@ -324,11 +324,11 @@ def test_raw_frame_types_mask_foreign_addresses_and_network_ids():
 
     samples = [
         ("0x0015", discover, True),
-        ("0x6046", status, False),
-        ("0xA02D", nw_stats, False),
-        ("0xA033", link_stats, False),
-        ("0xA04D", station_info, False),
-        ("0xA049", qca_stats, False),
+        ("0x6046", status, True),
+        ("0xA02D", nw_stats, True),
+        ("0xA033", link_stats, True),
+        ("0xA04D", station_info, True),
+        ("0xA049", qca_stats, True),
         ("0xA029", nw_info, True),
         ("0xA075", qca_extended, True),
     ]

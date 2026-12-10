@@ -272,7 +272,7 @@ def _safe_raw_frames(
 
         elif ethertype == 0x8912 and mmv == 2 and mmtype in (0xA02D, 0xA033):
             # Network Stats / Link Stats: count followed by 10-byte records
-            # (MAC(6), TX(2 LE), RX(2 LE)).
+            # (MAC(6), TX(2 LE), RX(2 LE)). Mask any firmware extension too.
             if len(original) > 23:
                 count = original[23]
                 offset = 24
@@ -281,12 +281,24 @@ def _safe_raw_frames(
                         break
                     mask_mac(offset)
                     offset += 10
+                if offset < len(original):
+                    safe[offset:] = _dump_pseudonym(
+                        original[offset:], salt, b"mx-station-stats-tail"
+                    )
+                    redactions.add("MEDIAXTREAM station-stat opaque tail")
                 redactions.add("MEDIAXTREAM station-stat MACs")
 
         elif ethertype == 0x8912 and mmv == 2 and mmtype == 0xA04D:
-            # Station Info confirmation: three-byte response prefix, then MAC.
+            # Station Info confirmation: three-byte response prefix, MAC(6),
+            # then two 16-bit rate values. Preserve those fields, but never
+            # export firmware-specific bytes after the documented rate pair.
             if len(original) >= 32:
                 mask_mac(26)
+                if len(original) > 36:
+                    safe[36:] = _dump_pseudonym(
+                        original[36:], salt, b"mx-station-info-tail"
+                    )
+                    redactions.add("MEDIAXTREAM Station Info opaque tail")
                 redactions.add("MEDIAXTREAM Station Info MAC")
 
         elif ethertype == 0x88E1 and mmv == 1 and mmtype == 0xA049:
@@ -299,6 +311,11 @@ def _safe_raw_frames(
                         break
                     mask_mac(offset)
                     offset += 10
+                if offset < len(original):
+                    safe[offset:] = _dump_pseudonym(
+                        original[offset:], salt, b"qca-nw-stats-tail"
+                    )
+                    redactions.add("QCA NW_STATS opaque tail")
                 redactions.add("QCA NW_STATS station MACs")
 
         elif ethertype == 0x88E1 and mmv == 1 and mmtype == 0xA075:
