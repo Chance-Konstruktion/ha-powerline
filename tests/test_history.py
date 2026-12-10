@@ -230,3 +230,26 @@ def test_restore_with_malformed_data_still_records_new_samples():
     history.record(_topology(500), now=NOW)
 
     assert history.series(MAC_A, MAC_B, hours=1, now=NOW)[-1]["avg"] == 500
+
+
+def test_restore_discards_zero_count_buckets():
+    """(#23) A bucket with count == 0 (hand-edited or shifted store file)
+    would raise ZeroDivisionError in every later poll and take the entities
+    permanently unavailable; restore() must drop it."""
+    history = TopologyHistory()
+    key = f"{MAC_A}|{MAC_B}"
+    history.restore({
+        "buckets": {
+            key: {
+                100: [0, 0, 0, 0],        # nothing ever recorded
+                200: [50, 0, 40, 60],     # sum without a count
+                300: [100, 1, 90, 110],   # the one real bucket
+            },
+        },
+    })
+
+    assert list(history._buckets[key]) == [300]
+    assert history._buckets[key][300] == [100, 1, 90, 110]
+
+    # Reading the restored series must not raise.
+    history.series(MAC_A, MAC_B, hours=24, now=NOW)

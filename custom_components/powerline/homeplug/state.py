@@ -59,44 +59,52 @@ class StateMixin:
             qos_rev = {v: k for k, v in QCA_QOS_VALUES.items()}
             try:
                 for mac in qca_macs:
-                    size = self._pib_size(mac)
-                    pib = self._qca_read_pib(mac, size=size)
-                    if not pib or len(pib) != size:
-                        continue
-                    if size == AV1300_PIB_SIZE:
-                        # AV1300 keeps its LED table elsewhere. Reading the
-                        # AV500 offsets out of a truncated PIB is what made the
-                        # LED report "on" while the lamps were physically off
-                        # (#108) — better no state than a wrong one.
-                        states[mac]["led"] = self.led_state_av1300(pib)
-                    elif size == AVM_PIB_SIZE:
-                        # FRITZ!Powerline: the LED table sits at AVM's own
-                        # offsets; the generic QCA offsets read past its end
-                        # (0x1F6B > 0x1F23), so the guard failed and the LED
-                        # showed the default after a restart (#9 M3). Same
-                        # 0x00/0x01 guard as the FRITZ write path.
-                        if {pib[o] for o in FRITZ_LED_OFFSETS} <= {
-                            FRITZ_LED_ON, FRITZ_LED_OFF
-                        }:
-                            states[mac]["led"] = (
-                                pib[FRITZ_LED_OFFSETS[0]] == FRITZ_LED_ON
-                            )
-                    elif {pib[o] for o in QCA_LED_OFFSETS} <= {0x00, 0x01}:
-                        states[mac]["led"] = pib[QCA_LED_OFFSETS[0]] == 0x00
-                    # QoS sits at the same offset on both, well inside either
-                    # PIB, and carries the same four values.
-                    qv = struct.unpack_from("<H", pib, QCA_QOS_OFFSET)[0]
-                    if qv in qos_rev:
-                        states[mac]["qos"] = qos_rev[qv]
-                    if size == AV1300_PIB_SIZE:
-                        states[mac]["power_saving"] =                             self.power_saving_state_av1300(pib)
-                    elif size == AVM_PIB_SIZE:
-                        # AVM firmware has no power-saving setting (the FRITZ!
-                        # app only exposes LED, restart and reset) — any byte
-                        # read from the PIB would be a guess (#9 M3).
-                        states[mac]["power_saving"] = None
-                    else:
-                        states[mac]["power_saving"] =                             pib[QCA_POWERSAVE_PROBE] == 0x01
+                    # One broken adapter (send error, short PIB read) must not
+                    # wipe the results for the rest of the network — same
+                    # per-adapter guard as the control path in control.py.
+                    try:
+                        size = self._pib_size(mac)
+                        pib = self._qca_read_pib(mac, size=size)
+                        if not pib or len(pib) != size:
+                            continue
+                        if size == AV1300_PIB_SIZE:
+                            # AV1300 keeps its LED table elsewhere. Reading the
+                            # AV500 offsets out of a truncated PIB is what made the
+                            # LED report "on" while the lamps were physically off
+                            # (#108) — better no state than a wrong one.
+                            states[mac]["led"] = self.led_state_av1300(pib)
+                        elif size == AVM_PIB_SIZE:
+                            # FRITZ!Powerline: the LED table sits at AVM's own
+                            # offsets; the generic QCA offsets read past its end
+                            # (0x1F6B > 0x1F23), so the guard failed and the LED
+                            # showed the default after a restart (#9 M3). Same
+                            # 0x00/0x01 guard as the FRITZ write path.
+                            if {pib[o] for o in FRITZ_LED_OFFSETS} <= {
+                                FRITZ_LED_ON, FRITZ_LED_OFF
+                            }:
+                                states[mac]["led"] = (
+                                    pib[FRITZ_LED_OFFSETS[0]] == FRITZ_LED_ON
+                                )
+                        elif {pib[o] for o in QCA_LED_OFFSETS} <= {0x00, 0x01}:
+                            states[mac]["led"] = pib[QCA_LED_OFFSETS[0]] == 0x00
+                        # QoS sits at the same offset on both, well inside either
+                        # PIB, and carries the same four values.
+                        qv = struct.unpack_from("<H", pib, QCA_QOS_OFFSET)[0]
+                        if qv in qos_rev:
+                            states[mac]["qos"] = qos_rev[qv]
+                        if size == AV1300_PIB_SIZE:
+                            states[mac]["power_saving"] =                             self.power_saving_state_av1300(pib)
+                        elif size == AVM_PIB_SIZE:
+                            # AVM firmware has no power-saving setting (the FRITZ!
+                            # app only exposes LED, restart and reset) — any byte
+                            # read from the PIB would be a guess (#9 M3).
+                            states[mac]["power_saving"] = None
+                        else:
+                            states[mac]["power_saving"] =                             pib[QCA_POWERSAVE_PROBE] == 0x01
+                    except Exception as err:  # noqa: BLE001
+                        _LOGGER.warning(
+                            "State query failed for %s: %s", mac, err
+                        )
             finally:
                 self._close()
 
@@ -109,24 +117,31 @@ class StateMixin:
                 return states
             try:
                 for mac in mx_macs:
-                    # LED state lives in LED Options (0x003F): byte 3, bit 0x10.
-                    # tpPLC capture: ...01 12 = on, ...01 02 = off.
-                    led_opt = self._get_param_value(mac, PARAM_LED_OPTIONS)
-                    if led_opt and len(led_opt) >= 4:
-                        states[mac]["led"] = bool(led_opt[3] & 0x10)
-                    # Power saving = bit 0x8000 of the 0x0029 standby value.
-                    ps_val = self._get_param_value(mac, PARAM_POWER_STANDBY)
-                    if ps_val and len(ps_val) >= 2:
-                        standby = struct.unpack("<H", ps_val[0:2])[0]
-                        states[mac]["power_saving"] = bool(standby & 0x8000)
-                    # QoS = match the priority map's CAP bytes (0x0069) to a mode.
-                    qos_table = self._get_param_value(mac, PARAM_QOS_PRIORITY_MAP)
-                    if qos_table and len(qos_table) > self._QOS_CAP_OFFSETS[-1]:
-                        caps = bytes(qos_table[o] for o in self._QOS_CAP_OFFSETS)
-                        for mode, pattern in self._QOS_CAP_MAP.items():
-                            if caps == pattern:
-                                states[mac]["qos"] = mode
-                                break
+                    # Same per-adapter guard as the QCA branch: a send error
+                    # for one adapter keeps the others' results.
+                    try:
+                        # LED state lives in LED Options (0x003F): byte 3, bit 0x10.
+                        # tpPLC capture: ...01 12 = on, ...01 02 = off.
+                        led_opt = self._get_param_value(mac, PARAM_LED_OPTIONS)
+                        if led_opt and len(led_opt) >= 4:
+                            states[mac]["led"] = bool(led_opt[3] & 0x10)
+                        # Power saving = bit 0x8000 of the 0x0029 standby value.
+                        ps_val = self._get_param_value(mac, PARAM_POWER_STANDBY)
+                        if ps_val and len(ps_val) >= 2:
+                            standby = struct.unpack("<H", ps_val[0:2])[0]
+                            states[mac]["power_saving"] = bool(standby & 0x8000)
+                        # QoS = match the priority map's CAP bytes (0x0069) to a mode.
+                        qos_table = self._get_param_value(mac, PARAM_QOS_PRIORITY_MAP)
+                        if qos_table and len(qos_table) > self._QOS_CAP_OFFSETS[-1]:
+                            caps = bytes(qos_table[o] for o in self._QOS_CAP_OFFSETS)
+                            for mode, pattern in self._QOS_CAP_MAP.items():
+                                if caps == pattern:
+                                    states[mac]["qos"] = mode
+                                    break
+                    except Exception as err:  # noqa: BLE001
+                        _LOGGER.warning(
+                            "State query failed for %s: %s", mac, err
+                        )
             finally:
                 self._close()
         return states

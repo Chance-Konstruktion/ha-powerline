@@ -406,9 +406,15 @@ class TopologyHistory:
             parsed: dict[int, list[int]] = {}
             for start, agg in buckets.items():
                 try:
-                    if len(agg) != 4:
+                    if not isinstance(agg, (list, tuple)) or len(agg) != 4:
                         raise ValueError
-                    parsed[int(start)] = [int(v) for v in agg]
+                    values = [int(v) for v in agg]
+                    # A live save always has count >= 1 (record() increments
+                    # it together with the sum). count == 0 would divide by
+                    # zero in every later poll and take the entities down.
+                    if values[1] <= 0:
+                        raise ValueError
+                    parsed[int(start)] = values
                 except (TypeError, ValueError):
                     _LOGGER.warning(
                         "Powerline history: bucket %r/%r is malformed — skipped",

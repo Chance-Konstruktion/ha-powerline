@@ -29,15 +29,36 @@ class HomeplugAV(
 
 async def async_discover(interface: str | None = None,
                          timeout: float = 5.0) -> list[dict]:
-    hp = HomeplugAV(interface)
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, hp.discover, timeout)
+
+    def _run() -> list[dict]:
+        # The constructor runs _find_interface() (/sys I/O) when no interface
+        # is stored — that must not block the event loop, so the whole run
+        # (build + discover) happens in the executor.
+        hp = HomeplugAV(interface)
+        try:
+            return hp.discover(timeout)
+        finally:
+            # discover() closes its sockets on the success path; a send/recv
+            # exception must not leak the two raw sockets.
+            hp._close()
+
+    return await loop.run_in_executor(None, _run)
 
 async def async_diagnose(interface: str | None = None,
                          timeout: float = 10.0) -> str:
-    hp = HomeplugAV(interface)
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, hp.diagnose, timeout)
+
+    def _run() -> str:
+        hp = HomeplugAV(interface)
+        try:
+            return hp.diagnose(timeout)
+        finally:
+            # diagnose() closes before returning; an exception mid-scan
+            # would otherwise leave both sockets open.
+            hp._close()
+
+    return await loop.run_in_executor(None, _run)
 
 def find_interface() -> str | None:
     return _find_interface()

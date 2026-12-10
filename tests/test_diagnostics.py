@@ -346,3 +346,65 @@ def test_raw_frame_types_mask_foreign_addresses_and_network_ids():
         if carries_nid:
             assert foreign_nid.hex() not in frame_hex, frame_type
 
+
+def test_a029_station_list_variants_leave_no_plaintext_mac():
+    """(#23) A029 appends station lists whose entry size varies by firmware.
+
+    The station-list parsing guessed a 13-byte entry but advanced by up to
+    17, leaving plaintext MAC bytes in the export, and never masked bytes
+    after the parsed entries. The fix masks the entire remainder after the
+    counted network records, so no real MAC may appear for either entry size.
+    """
+    from custom_components.powerline.diagnostics import _safe_raw_frames
+
+    source = bytes.fromhex("02504c420001")
+    cco_mac = bytes.fromhex("d85888000001")
+    sta_13_a = bytes.fromhex("d85888000002")
+    bridge_13_a = bytes.fromhex("d85888000003")
+    sta_13_b = bytes.fromhex("d85888000004")
+    bridge_13_b = bytes.fromhex("d85888000005")
+    sta_17 = bytes.fromhex("d85888000006")
+    bridge_17 = bytes.fromhex("d85888000007")
+    trailing_mac = bytes.fromhex("d85888000008")
+    nid = bytes.fromhex("11223344556677")
+
+    def mx(mmtype: int, payload: bytes) -> bytes:
+        return (
+            cco_mac + source + bytes.fromhex("8912")
+            + bytes((2,)) + mmtype.to_bytes(2, "little") + bytes(2)
+            + bytes.fromhex("001f84") + bytes((1,)) + payload
+        )
+
+    network_record = nid + bytes((7, 1, 0)) + cco_mac + bytes((0,))
+    # Two 13-byte station entries (MAC, TEI, bridge MAC) and nothing after
+    # them: the old parser advanced by 17 per entry and ran out of bytes.
+    frame_13 = mx(
+        0xA029,
+        bytes((1,)) + network_record + bytes((2,))
+        + sta_13_a + bytes((1,)) + bridge_13_a
+        + sta_13_b + bytes((2,)) + bridge_13_b,
+    )
+    # One 17-byte entry with rate fields, followed by firmware bytes that
+    # contain another station MAC: the old code left this tail unmasked.
+    frame_17 = mx(
+        0xA029,
+        bytes((1,)) + network_record + bytes((1,))
+        + sta_17 + bytes((3,)) + bridge_17 + bytes((0x40, 0x1F))
+        + trailing_mac + bytes((9,)),
+    )
+
+    ids = {":".join(f"{part:02X}" for part in source): "adapter_01"}
+    for label, frame, macs in (
+        ("13-byte entries", frame_13, (sta_13_a, bridge_13_a, sta_13_b, bridge_13_b)),
+        ("17-byte entries", frame_17, (sta_17, bridge_17, trailing_mac)),
+    ):
+        hp = SimpleNamespace(
+            raw_frame_snapshot=lambda frame=frame: (
+                {"timestamp": 1.0, "frame": frame},
+            )
+        )
+        exported = _safe_raw_frames(hp, ids, [])
+        frame_hex = exported["frames_by_adapter"]["adapter_01"][0]["frame_hex"]
+        for mac in macs:
+            assert mac.hex() not in frame_hex, label
+        assert "MEDIAXTREAM A029 opaque station-list tail" in exported["redactions"], label
