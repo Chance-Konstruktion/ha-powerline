@@ -52,11 +52,13 @@
           "topology_alerts": "Intelligente Hinweise (langsame Verbindung, Adapter neu/entfernt)",
           "spatial_hub": "Daten an Spatial Hub liefern (Netzwerk-Layer im Grundriss)",
           "hide_neighbours": "Nachbarstationen in der Topologieansicht ausblenden",
+          "raw_frames": "Geschwärzte Rohantwort-Rahmen in die Diagnose aufnehmen",
           "power_sensors": "Leistungssensoren für den Vergleich mit Verbindungsraten (optional)",
           "web_access_setup": "Webzugang für einen TP-Link-WLAN-Adapter einrichten (Neustart des ganzen Geräts)"
         },
         "data_description": {
           "hide_neighbours": "Wirkt nur auf die Topologieansicht. Erkennungs- und Diagnosedaten bleiben erhalten.",
+          "raw_frames": "Opt-in: hält die letzten Antworten im Speicher. MAC-Adressen, Netzwerk-IDs und Schlüsselmaterial werden vor dem Export anonymisiert.",
           "power_sensors": "Sensoren mit device_class power auswählen. Werte über 500 W werden mit Powerline-Raten der letzten vier Tage aus dem Recorder verglichen. Ein Hinweis erscheint erst nach Messungen an mindestens drei verschiedenen Tagen mit und ohne Last."
         }
       },
