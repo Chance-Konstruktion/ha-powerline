@@ -160,6 +160,17 @@ class TopologyAlerts:
         for key in tuple(self._asymmetry_since):
             if key not in current_edge_keys:
                 self._asymmetry_since.pop(key, None)
+        # Same for the slowdown bookkeeping: an edge that vanished (adapter
+        # offline) must be alertable again when it reappears, instead of
+        # staying suppressed forever by its stale _alerted entry — and the
+        # stale _slow_since timestamp would otherwise count the offline time
+        # toward the next "minutes" figure. Both maps also leak without this.
+        for key in tuple(self._alerted):
+            if key not in current_edge_keys:
+                self._alerted.discard(key)
+        for key in tuple(self._slow_since):
+            if key not in current_edge_keys:
+                self._slow_since.pop(key, None)
 
         # Adapters removed after the offline retention window.
         for event in events:
