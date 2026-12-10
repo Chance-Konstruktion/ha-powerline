@@ -7,6 +7,7 @@ import pytest
 from custom_components.powerline import config_flow as cf
 from custom_components.powerline.const import (
     CONF_INTERFACE,
+    CONF_HIDE_NEIGHBOURS,
     CONF_POWER_SENSORS,
     INTERFACE_AUTO,
     INTERFACE_PROBE,
@@ -91,7 +92,7 @@ def flow(monkeypatch):
             probed.append(self.interface)
             # Only the VLAN leg actually has adapters on it.
             if self.interface == "enp0s19":
-                return [{"mac": "AA:BB:CC:DD:EE:FF"}]
+                return [{"mac": "AA:BB:CC:DD:EE:FF", "same_network": True}]
             return []
 
     monkeypatch.setattr(cf, "HomeplugAV", FakeHomeplugAV)
@@ -158,6 +159,38 @@ def test_unique_id_follows_selected_interface(flow):
     assert flow.unique_id == "powerline_enp0s19"
 
 
+def test_confirm_counts_only_local_members_and_keeps_neighbour_visible():
+    flow = cf.TpLinkPowerlineConfigFlow()
+    flow._interface = "enp0s19"
+    flow._discovered = [
+        {
+            "mac": f"AA:BB:CC:DD:EE:{suffix}",
+            "same_network": True,
+            "tx_rate": 250,
+            "rx_rate": 220,
+        }
+        for suffix in ("13", "14", "15")
+    ] + [
+        {
+            "mac": "AA:BB:CC:DD:EE:01",
+            "tei": 1,
+            "snid": 0,
+            "same_network": False,
+            "tx_rate": 0,
+            "rx_rate": 0,
+        }
+    ]
+
+    result = asyncio.run(flow.async_step_confirm({}))
+
+    assert result["data"]["device_count"] == 3
+    assert len(result["data"]["devices"]) == 4
+    neighbour = next(
+        device for device in result["data"]["devices"]
+        if device["mac"] == "AA:BB:CC:DD:EE:01"
+    )
+    assert neighbour["membership"] == "neighbour"
+
 
 def test_options_form_has_optional_power_sensor_selector():
     """Only power-class sensor entities are offered for correlation."""
@@ -169,6 +202,11 @@ def test_options_form_has_optional_power_sensor_selector():
 
     assert result["type"] == "form"
     fields = _felder(result["data_schema"])
+    hide_key = next(k for k in fields if k == CONF_HIDE_NEIGHBOURS)
+    default = getattr(hide_key, "default", False)
+    if callable(default):
+        default = default()
+    assert default is False
     key = next(k for k in fields if k == CONF_POWER_SENSORS)
     selector = fields[key]
     assert selector.config.domain == "sensor"

@@ -165,6 +165,8 @@ class TopologyAlerts:
         for event in events:
             if event.get("event") == "adapter_removed":
                 alerts.append({"type": "adapter_removed", "mac": event["mac"]})
+            elif event.get("event") == "neighbour_seen":
+                alerts.append({"type": "neighbour_seen", "mac": event["mac"]})
 
         # Newly discovered adapters.
         new_adapters = topology.get("analysis", {}).get("new_adapters") or []

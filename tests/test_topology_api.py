@@ -48,6 +48,36 @@ class TestTopologyApi(TestCase):
         self.assertEqual(payload["nodes"], TOPOLOGY["nodes"])
         self.assertEqual(connection.errors, [])
 
+    def test_hide_neighbours_option_filters_only_topology_response(self):
+        topology = {
+            "nodes": [
+                {
+                    "mac": "AA:BB:CC:DD:EE:01",
+                    "name": "Local adapter",
+                    "membership": "member",
+                },
+                {
+                    "mac": "AA:BB:CC:DD:EE:02",
+                    "name": "Neighbour station",
+                    "membership": "neighbour",
+                },
+            ],
+            "edges": [],
+            "analysis": {},
+        }
+        coordinator = _Coordinator(topology)
+        coordinator.hide_neighbours = True
+        hass = _hass({"entry-1": coordinator})
+        connection = _Connection()
+
+        integration._websocket_get_topology(hass, connection, {"id": 31})
+
+        _, payload = connection.results[0]
+        self.assertEqual(
+            [node["membership"] for node in payload["nodes"]], ["member"]
+        )
+        self.assertEqual(len(coordinator.data["topology"]["nodes"]), 2)
+
     def test_defaults_to_first_entry_without_entry_id(self):
         hass = _hass({"entry-1": _Coordinator(TOPOLOGY)})
         connection = _Connection()

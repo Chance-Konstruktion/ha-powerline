@@ -26,11 +26,13 @@ from .const import (
     CONF_PROBE_TOKEN,
     CONF_PROBE_URL,
     CONF_POWER_SENSORS,
+    CONF_HIDE_NEIGHBOURS,
     CONF_SPATIAL_HUB,
     CONF_SCAN_INTERVAL,
     CONF_SIDEBAR_PANEL,
     CONF_TOPOLOGY_ALERTS,
     DEFAULT_SPATIAL_HUB,
+    DEFAULT_HIDE_NEIGHBOURS,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SIDEBAR_PANEL,
     DEFAULT_TOPOLOGY_ALERTS,
@@ -47,6 +49,7 @@ from .alert_translations import async_preload_catalogs
 from .config_flow import web_access_entries
 from .coordinator import TpLinkPowerlineCoordinator
 from .homeplug import is_available
+from .membership import device_membership, restore_legacy_membership
 from .registry import device_for_mac
 
 _LOGGER = logging.getLogger(__name__)
@@ -101,7 +104,12 @@ def _persist_discovered_devices(
 
         # Do not persist poll data such as tx/rx rates or _online. Those values
         # are runtime observations and must be refreshed after a restart.
-        snapshot = {"mac": mac}
+        snapshot = {
+            "mac": mac,
+            "membership": device_membership(device),
+        }
+        if isinstance(device.get("same_network"), bool):
+            snapshot["same_network"] = device["same_network"]
         for key in ("manufacturer", "model", "firmware_ver"):
             value = device.get(key)
             if isinstance(value, str) and value:
@@ -119,7 +127,16 @@ def _persist_discovered_devices(
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Powerline Network from a config entry."""
     interface = entry.data.get("interface")
-    initial_devices = entry.data.get("devices", [])
+    stored_devices = entry.data.get("devices", [])
+    initial_devices = restore_legacy_membership(stored_devices)
+    if initial_devices != stored_devices:
+        # Before membership tracking, persisted devices were necessarily
+        # known local adapters. Persist the one-time backfill so a restart
+        # does not have to infer it again. Fresh same_network=False evidence
+        # from discovery still overrides this legacy fallback.
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "devices": initial_devices}
+        )
     scan_interval = int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
 
     hp = None
@@ -143,6 +160,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     coordinator.power_sensors = list(
         entry.options.get(CONF_POWER_SENSORS, []) or []
+    )
+    coordinator.hide_neighbours = bool(
+        entry.options.get(CONF_HIDE_NEIGHBOURS, DEFAULT_HIDE_NEIGHBOURS)
     )
     coordinator.alerts_enabled = bool(
         entry.options.get(CONF_TOPOLOGY_ALERTS, DEFAULT_TOPOLOGY_ALERTS)
@@ -306,9 +326,12 @@ def _websocket_get_topology(
 
     data = coordinator.data or {}
     topology = dict(data.get("topology") or {"nodes": [], "edges": [], "analysis": {}})
+    nodes = topology.get("nodes", [])
+    if getattr(coordinator, "hide_neighbours", DEFAULT_HIDE_NEIGHBOURS):
+        nodes = [node for node in nodes if node.get("membership") != "neighbour"]
     topology["nodes"] = [
         {**node, "name": _display_name(hass, node["mac"]) or node["name"]}
-        for node in topology.get("nodes", [])
+        for node in nodes
     ]
     connection.send_result(msg["id"], topology)
 
@@ -641,6 +664,9 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
     new_interval = int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
     coordinator.update_interval = timedelta(seconds=new_interval)
     _LOGGER.info("Powerline scan interval updated to %ds", new_interval)
+    coordinator.hide_neighbours = bool(
+        entry.options.get(CONF_HIDE_NEIGHBOURS, DEFAULT_HIDE_NEIGHBOURS)
+    )
 
     new_power_sensors = list(entry.options.get(CONF_POWER_SENSORS, []) or [])
     if new_power_sensors != coordinator.power_sensors:

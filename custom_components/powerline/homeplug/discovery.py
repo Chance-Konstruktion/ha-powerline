@@ -75,8 +75,15 @@ class DiscoveryMixin:
     """Adapter discovery and PHY-rate collection."""
 
     def _new_dev(self, mac: str) -> dict:
-        return {"mac": mac, "plcmac": mac, "model": "",
-                "firmware_ver": "", "tx_rate": 0, "rx_rate": 0}
+        return {
+            "mac": mac,
+            "plcmac": mac,
+            "model": "",
+            "firmware_ver": "",
+            "tx_rate": 0,
+            "rx_rate": 0,
+            "same_network": None,
+        }
 
     def _note_link(self, responder: str, peer: str, tx: int, rx: int) -> None:
         """Record one directed link measurement responder→peer.
@@ -156,11 +163,19 @@ class DiscoveryMixin:
                                  CC_DISCOVER_LIST_REQ)
         for mmtype, src, data in self._send_recv(self._sock_hpav, frame, min(timeout, 3.0)):
             if mmtype == CC_DISCOVER_LIST_CNF:
-                devices.setdefault(src, self._new_dev(src))
+                # The Ethernet source that answered our broadcast is the
+                # adapter on this LAN, independent of PLC peer rates. This is
+                # positive local-membership evidence for QCA single-adapter
+                # setups and links whose partner is offline.
+                local_device = devices.setdefault(src, self._new_dev(src))
+                local_device["_local_responder"] = True
                 for sta in parse_discover_cnf(data):
                     m = sta["mac"]
                     devices.setdefault(m, self._new_dev(m))
-                    devices[m]["same_network"] = sta.get("same_network", True)
+                    # None means the protocol did not provide an affirmative
+                    # membership result; never promote an unknown station.
+                    devices[m]["same_network"] = sta.get("same_network")
+                    devices[m]["tei"] = sta.get("tei")
         _LOGGER.debug("CC_DISCOVER_LIST (0x88E1): %d devices", len(devices))
 
         # Step 2: MEDIAXTREAM Discover on 0x8912 (Broadcom only)
@@ -171,6 +186,7 @@ class DiscoveryMixin:
                 self._chipset = "broadcom"
                 self._mark_chipset(src, "broadcom")
                 devices.setdefault(src, self._new_dev(src))
+                devices[src]["_broadcom_discovered"] = True
                 info = parse_mx_discover_cnf(data)
                 if info:
                     if info.get("hfid"):

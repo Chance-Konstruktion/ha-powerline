@@ -26,6 +26,7 @@ from .sensor import (
     network_device_info,
     setup_dynamic_platform,
 )
+from .membership import device_membership
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -161,8 +162,11 @@ class DiagnosticButton(ButtonEntity):
         _LOGGER.info("DIAG: Known MACs: %s", list(self._coordinator.devices.keys()))
         for mac, dev in self._coordinator.devices.items():
             _LOGGER.info(
-                "DIAG: Device %s: online=%s tx=%d rx=%d fw=%s model=%s",
+                "DIAG: Device %s: membership=%s same_network=%s online=%s "
+                "tx=%d rx=%d fw=%s model=%s",
                 mac,
+                device_membership(dev),
+                dev.get("same_network"),
                 dev.get("_online", "?"),
                 dev.get("tx_rate", 0),
                 dev.get("rx_rate", 0),

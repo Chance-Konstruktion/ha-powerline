@@ -46,8 +46,16 @@ class FakeHomeplugAV:
     def discover(self, timeout):
         self.timeouts.append(timeout)
         self.plc_links = {(MAC_A, MAC_B): {"tx": 512, "rx": 480}}
-        return [{"mac": MAC_A, "firmware_ver": "1.0", "tx_rate": 512, "rx_rate": 480},
-                {"mac": MAC_B}]
+        return [
+            {
+                "mac": MAC_A,
+                "firmware_ver": "1.0",
+                "tx_rate": 512,
+                "rx_rate": 480,
+                "same_network": True,
+            },
+            {"mac": MAC_B, "same_network": True},
+        ]
 
     def query_device_states(self, macs):
         return {m: {"led": True, "qos": "internet", "power_saving": False} for m in macs}
