@@ -350,13 +350,24 @@ class TopologyHistory:
     # ── Persistence ───────────────────────────────────────
 
     def as_dict(self) -> dict[str, Any]:
-        """JSON-serialisable snapshot (bucket tier + online transitions)."""
+        """JSON-serialisable snapshot (bucket tier + online transitions).
+
+        Copies the inner lists and transition tuples too: the coordinator
+        hands this snapshot to a background save task whose Store serialises
+        it later on an executor thread, while the next poll keeps mutating
+        ``agg`` lists and ``_online`` in place. Sharing them made
+        json.dumps race with record() ("dictionary changed size during
+        iteration") and produced torn snapshots.
+        """
         return {
             "buckets": {
-                key: {str(start): agg for start, agg in buckets.items()}
+                key: {str(start): list(agg) for start, agg in buckets.items()}
                 for key, buckets in self._buckets.items()
             },
-            "online": self._online,
+            "online": {
+                mac: [list(t) for t in transitions]
+                for mac, transitions in self._online.items()
+            },
         }
 
     def restore(self, data: dict[str, Any] | None) -> None:
