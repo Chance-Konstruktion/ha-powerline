@@ -198,11 +198,27 @@ def _safe_raw_frames(
             if len(original) > 19:
                 count = original[19]
                 offset = 20
-                for _ in range(count):
+                for index in range(count):
                     if offset + 12 > len(original):
                         break
                     mask_mac(offset)
+                    # Preserve the record boundary and station MAC alias, but
+                    # anonymize all other station fields. A firmware-specific
+                    # NID or address embedded in this reserved area must not
+                    # survive merely because its exact offset is unknown.
+                    safe[offset + 6:offset + 12] = _dump_pseudonym(
+                        original[offset + 6:offset + 12],
+                        salt,
+                        b"hpav-discover-record-" + index.to_bytes(2, "big"),
+                    )
                     offset += 12
+                if offset < len(original):
+                    # Some firmware appends extra network metadata after the
+                    # counted station records; do not export an unknown tail.
+                    safe[offset:] = _dump_pseudonym(
+                        original[offset:], salt, b"hpav-discover-tail"
+                    )
+                    redactions.add("CC_DISCOVER_LIST opaque station-list tail")
                 redactions.add("CC_DISCOVER_LIST station MACs")
 
         elif ethertype == 0x8912 and mmv == 2 and mmtype == 0x6046:

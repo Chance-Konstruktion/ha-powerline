@@ -297,7 +297,10 @@ def test_raw_frame_types_mask_foreign_addresses_and_network_ids():
         )
 
     # CC_DISCOVER_LIST.CNF: one 12-byte station record.
-    discover = hpav(0x0015, bytes((1,)) + foreign_mac + bytes((1, 0)) + bytes(4))
+    discover = hpav(
+        0x0015,
+        bytes((1,)) + foreign_mac + foreign_nid[:6] + foreign_nid[6:],
+    )
     # Status indication: address-bearing Ethernet envelope plus scalar payload.
     status = mx(0x6046, bytes(8))
     # Broadcom station-stat rows: one 10-byte record per station.
@@ -320,7 +323,7 @@ def test_raw_frame_types_mask_foreign_addresses_and_network_ids():
     )
 
     samples = [
-        ("0x0015", discover, False),
+        ("0x0015", discover, True),
         ("0x6046", status, False),
         ("0xA02D", nw_stats, False),
         ("0xA033", link_stats, False),
