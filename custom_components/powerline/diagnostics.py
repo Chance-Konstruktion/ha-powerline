@@ -187,13 +187,13 @@ def _safe_raw_frames(
                 safe[34:40] = pseudo
         # Firmware revisions move QCA network-info fields; mask that payload.
         elif ethertype == 0x88E1 and mmv == 1 and mmtype == 0xA039:
-            if len(safe) > 22:
-                safe[22:] = _dump_pseudonym(original[22:], salt, b"qca-network-info")
+            if len(safe) > 20:
+                safe[20:] = _dump_pseudonym(original[20:], salt, b"qca-network-info")
                 redactions.add("QCA network-info payload")
         # PIB module reads may include NMK/DAK bytes: never export PIB contents.
         elif ethertype == 0x88E1 and mmv == 0 and mmtype == 0xA0B1:
-            if len(safe) > 24:
-                safe[24:] = _dump_pseudonym(original[24:], salt, b"qca-PIB-data")
+            if len(safe) > 20:
+                safe[20:] = _dump_pseudonym(original[20:], salt, b"qca-PIB-data")
                 redactions.add("QCA PIB data/key material")
 
         frames_by_adapter.setdefault(adapter_id, []).append(

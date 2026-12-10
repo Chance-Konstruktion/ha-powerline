@@ -33,10 +33,10 @@ def test_raw_frame_capture_is_bounded_per_adapter_and_disable_clears_buffer():
     one = bytes.fromhex("02504c420001")
     two = bytes.fromhex("02504c420002")
 
-    for sequence in range(40):
-        base._record_raw_frame(_response(one, 0x0015 + sequence))
-    for sequence in range(3):
-        base._record_raw_frame(_response(two, 0x0025 + sequence))
+    for _ in range(40):
+        base._record_raw_frame(_response(one))
+    for _ in range(3):
+        base._record_raw_frame(_response(two))
 
     snapshot = base.raw_frame_snapshot()
     one_rows = [row for row in snapshot if row["adapter_mac"].endswith("01")]

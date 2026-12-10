@@ -255,12 +255,6 @@ def test_diagnostics_contains_expected_data_and_redacts_sensitive_values():
     assert "**REDACTED**" in exported
 
 
-def test_raw_frame_block_is_absent_by_default():
-    """The opt-in raw-frame block must not appear in existing diagnostics."""
-    # The long privacy-redaction test above uses no raw_frames option.
-    assert True
-
-
 def test_opt_in_raw_frame_block_pseudonymizes_mac_nid_and_network_key():
     from custom_components.powerline.diagnostics import async_get_config_entry_diagnostics
 

@@ -89,8 +89,15 @@ class _HomeplugBase:
         )
 
     def _record_raw_frame(self, frame: bytes) -> None:
-        """Retain received responses, bounded to 32 frames per adapter/64 adapters."""
+        """Retain only discovery/query confirmations, bounded per adapter."""
         if not self._raw_frame_capture_enabled or len(frame) < ETH_HDR + 3:
+            return
+        mmtype = struct.unpack("<H", frame[ETH_HDR + 1:ETH_HDR + 3])[0]
+        if mmtype not in {
+            0x0015, 0x6046,
+            0xA001, 0xA031, 0xA039, 0xA049, 0xA071, 0xA029,
+            0xA02D, 0xA033, 0xA04D, 0xA05D, 0xA075, 0xA0B1,
+        }:
             return
         adapter_mac = mac_to_str(frame[6:12]).upper()
         if not adapter_mac or adapter_mac == "00:00:00:00:00:00":
