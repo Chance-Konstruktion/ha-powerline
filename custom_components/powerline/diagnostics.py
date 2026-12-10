@@ -190,6 +190,7 @@ def _safe_raw_frames(
         mask_mac(0)
         mask_mac(6)
         redactions.add("Ethernet destination/source MACs")
+        redactions.add("Ethernet and embedded MAC addresses")
 
         if ethertype == 0x88E1 and mmv == 1 and mmtype == 0x0015:
             # CC_DISCOVER_LIST.CNF: count at 19; 12-byte station records,
@@ -205,8 +206,11 @@ def _safe_raw_frames(
                 redactions.add("CC_DISCOVER_LIST station MACs")
 
         elif ethertype == 0x8912 and mmv == 2 and mmtype == 0x6046:
-            # Status indication carries scalar state/rates after the Ethernet
-            # header; there are no additional address fields in its layout.
+            # Status indication has eight documented status/rate bytes. Keep
+            # those; pseudonymize any firmware-specific extension as opaque.
+            if len(original) > 31:
+                safe[31:] = _dump_pseudonym(original[31:], salt, b"mx-status-extension")
+                redactions.add("MEDIAXTREAM status extension")
             redactions.add("MEDIAXTREAM status Ethernet MACs")
 
         elif ethertype == 0x8912 and mmv == 2 and mmtype == 0xA029:
@@ -239,12 +243,15 @@ def _safe_raw_frames(
                             else:
                                 offset += 13
                     else:
-                        # Some firmware emits an implicit list without a count.
-                        while offset + 6 <= len(original):
-                            if original[offset:offset + 6] == bytes(6):
-                                break
-                            mask_mac(offset)
-                            offset += 13 if offset + 13 <= len(original) else 6
+                        # Without a valid counted station list, firmware
+                        # layouts are ambiguous. Mask the complete tail rather
+                        # than guessing at MAC positions inside unknown fields.
+                        if offset < len(original):
+                            safe[offset:] = _dump_pseudonym(
+                                original[offset:], salt, b"mx-nw-info-tail"
+                            )
+                            redactions.add("MEDIAXTREAM A029 opaque station-list tail")
+                redactions.add("Broadcom NID")
                 redactions.add("MEDIAXTREAM A029 network NIDs and station MACs")
 
         elif ethertype == 0x8912 and mmv == 2 and mmtype in (0xA02D, 0xA033):
