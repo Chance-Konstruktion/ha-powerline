@@ -18,6 +18,7 @@ from custom_components.powerline.const import (
     CONF_TOPOLOGY_ALERTS,
     DOMAIN,
 )
+from custom_components.powerline.membership import MEMBER
 
 # conftest.py stubs homeassistant.const before this module is collected.
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
@@ -188,6 +189,23 @@ class TestSetupEntry(IsolatedAsyncioTestCase):
         self.assertEqual(4, len(hass.registered_websocket_commands))
         # And the card script is injected into the frontend.
         self.assertEqual(1, len(hass.extra_js_urls))
+
+    async def test_setup_migrates_legacy_snapshot_before_seeding_entities(self):
+        hass = _SetupHass()
+        entry = _probe_entry({CONF_SIDEBAR_PANEL: False, CONF_SPATIAL_HUB: False})
+        legacy = {"mac": "54:FE:E3:00:00:09", "model": "Older adapter"}
+        entry.data["devices"] = [legacy]
+
+        await self._setup(hass, entry)
+
+        coordinator = hass.data[DOMAIN][entry.entry_id]
+        self.assertEqual(
+            [{"mac": legacy["mac"], "model": "Older adapter", "membership": MEMBER}],
+            entry.data["devices"],
+        )
+        self.assertEqual(MEMBER, coordinator.devices[legacy["mac"]]["membership"])
+        self.assertIn(legacy["mac"], coordinator._entity_macs)
+        self.assertEqual("http://probe.invalid", entry.data["probe_url"])
 
     async def test_setup_persists_devices_seen_on_first_refresh(self):
         """A device first discovered during setup must be remembered for the next restart."""

@@ -31,7 +31,7 @@ def device_membership(device: Any) -> str:
     if not isinstance(device, dict):
         return UNKNOWN
 
-    if device.get("_broadcom_discovered"):
+    if device.get("_broadcom_discovered") or device.get("_local_responder"):
         return MEMBER
 
     for key in ("tx_rate", "rx_rate"):
@@ -50,3 +50,23 @@ def device_membership(device: Any) -> str:
     if stored_membership in (MEMBER, NEIGHBOUR, UNKNOWN):
         return stored_membership
     return UNKNOWN
+
+
+def restore_legacy_membership(devices: Any) -> Any:
+    """Backfill membership for adapters saved by pre-membership releases.
+
+    Older snapshots were written only for adapters already discovered as
+    local devices. Treat a missing field as legacy local membership so an
+    offline adapter keeps its entities and remains part of network health.
+    A later explicit same_network=False still wins in device_membership()
+    and demotes that adapter to a neighbour.
+    """
+    if not isinstance(devices, list):
+        return devices
+
+    return [
+        {**device, "membership": MEMBER}
+        if isinstance(device, dict) and "membership" not in device
+        else device
+        for device in devices
+    ]

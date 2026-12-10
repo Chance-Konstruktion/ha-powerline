@@ -17,6 +17,7 @@ from custom_components.powerline.membership import (
     MEMBER,
     device_membership,
     member_devices,
+    restore_legacy_membership,
 )
 
 # Use uppercase MACs so get_mac() normalisation is a no-op.
@@ -149,6 +150,43 @@ class TestAsyncUpdateData(IsolatedAsyncioTestCase):
         self.assertEqual(data["slowest_link_mac"], MAC_A)
         # Both adapters online -> no problem.
         self.assertFalse(data["network_problem"])
+
+    async def test_local_responder_without_phy_rate_is_member_and_gets_entities(self):
+        local = {
+            "mac": MAC_A,
+            "_local_responder": True,
+            "same_network": None,
+            "tx_rate": 0,
+            "rx_rate": 0,
+        }
+        coord = _build_coordinator(discover_result=[local])
+
+        data = await coord._async_update_data()
+
+        self.assertEqual(data["plc_device_count"], 1)
+        self.assertEqual(data["plc_device_count_total"], 1)
+        self.assertEqual(data["plc_unknown_station_count"], 0)
+        self.assertTrue(coord.adapter_online(MAC_A))
+        self.assertIn(MAC_A, coord._entity_macs)
+        coord.hp.query_device_states.assert_called_once_with([MAC_A])
+
+    async def test_legacy_snapshot_member_stays_counted_when_offline(self):
+        saved = {
+            "mac": MAC_B,
+            "model": "Older adapter",
+        }
+        restored = restore_legacy_membership([saved])
+        coord = _build_coordinator(discover_result=[])
+        _preload(coord, restored)
+
+        data = await _poll_until_offline(coord)
+
+        self.assertEqual(device_membership(coord.devices[MAC_B]), MEMBER)
+        self.assertIn(MAC_B, coord._entity_macs)
+        self.assertFalse(coord.adapter_online(MAC_B))
+        self.assertEqual(data["plc_device_count"], 0)
+        self.assertEqual(data["plc_device_count_total"], 1)
+        self.assertTrue(data["network_problem"])
 
     async def test_neighbour_is_visible_but_excluded_from_counts_health_and_entities(self):
         neighbour_mac = "AA:BB:CC:DD:EE:04"

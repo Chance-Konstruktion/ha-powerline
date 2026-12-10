@@ -49,7 +49,7 @@ from .alert_translations import async_preload_catalogs
 from .config_flow import web_access_entries
 from .coordinator import TpLinkPowerlineCoordinator
 from .homeplug import is_available
-from .membership import device_membership
+from .membership import device_membership, restore_legacy_membership
 from .registry import device_for_mac
 
 _LOGGER = logging.getLogger(__name__)
@@ -127,7 +127,16 @@ def _persist_discovered_devices(
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Powerline Network from a config entry."""
     interface = entry.data.get("interface")
-    initial_devices = entry.data.get("devices", [])
+    stored_devices = entry.data.get("devices", [])
+    initial_devices = restore_legacy_membership(stored_devices)
+    if initial_devices != stored_devices:
+        # Before membership tracking, persisted devices were necessarily
+        # known local adapters. Persist the one-time backfill so a restart
+        # does not have to infer it again. Fresh same_network=False evidence
+        # from discovery still overrides this legacy fallback.
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "devices": initial_devices}
+        )
     scan_interval = int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
 
     hp = None

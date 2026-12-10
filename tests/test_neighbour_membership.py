@@ -9,6 +9,7 @@ from custom_components.powerline.membership import (
     UNKNOWN,
     device_membership,
     member_devices,
+    restore_legacy_membership,
 )
 from custom_components.powerline.topology import TopologyManager
 
@@ -35,6 +36,27 @@ def test_false_same_network_without_positive_evidence_is_neighbour():
     assert device_membership(
         {"same_network": False, "tx_rate": 0, "rx_rate": 0}
     ) == NEIGHBOUR
+
+
+def test_local_discover_responder_is_member_without_phy_rates():
+    assert device_membership({
+        "_local_responder": True,
+        "same_network": None,
+        "tx_rate": 0,
+        "rx_rate": 0,
+    }) == MEMBER
+
+
+def test_legacy_snapshot_without_membership_is_restored_as_member():
+    old_snapshot = {"mac": "AA:BB:CC:DD:EE:20", "model": "Older adapter"}
+
+    restored = restore_legacy_membership([old_snapshot])
+
+    assert old_snapshot == {"mac": "AA:BB:CC:DD:EE:20", "model": "Older adapter"}
+    assert restored[0]["membership"] == MEMBER
+    assert device_membership(restored[0]) == MEMBER
+    # Fresh explicit neighbour evidence must override the legacy fallback.
+    assert device_membership({**restored[0], "same_network": False}) == NEIGHBOUR
 
 
 def test_positive_member_evidence_wins_over_negative_flag():

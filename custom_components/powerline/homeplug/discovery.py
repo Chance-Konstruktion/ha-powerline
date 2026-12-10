@@ -163,7 +163,12 @@ class DiscoveryMixin:
                                  CC_DISCOVER_LIST_REQ)
         for mmtype, src, data in self._send_recv(self._sock_hpav, frame, min(timeout, 3.0)):
             if mmtype == CC_DISCOVER_LIST_CNF:
-                devices.setdefault(src, self._new_dev(src))
+                # The Ethernet source that answered our broadcast is the
+                # adapter on this LAN, independent of PLC peer rates. This is
+                # positive local-membership evidence for QCA single-adapter
+                # setups and links whose partner is offline.
+                local_device = devices.setdefault(src, self._new_dev(src))
+                local_device["_local_responder"] = True
                 for sta in parse_discover_cnf(data):
                     m = sta["mac"]
                     devices.setdefault(m, self._new_dev(m))
