@@ -551,10 +551,6 @@ def _safe_poll_history(
                 "devices": devices,
             }
         )
-    if entry.options.get(CONF_RAW_FRAMES, DEFAULT_RAW_FRAMES):
-        result["rohrahmen"] = _safe_raw_frames(
-            hp, ids, [entry.data, entry.options, coordinator_data, devices]
-        )
     return result
 
 
@@ -590,7 +586,7 @@ async def async_get_config_entry_diagnostics(
     entry_data = async_redact_data(dict(entry.data), TO_REDACT)
     options = async_redact_data(dict(entry.options), TO_REDACT)
 
-    return {
+    result = {
         "integration": {"domain": DOMAIN, "version": _integration_version(hass)},
         "entry": {
             "version": entry.version,
@@ -619,3 +615,9 @@ async def async_get_config_entry_diagnostics(
             ),
         },
     }
+
+    if entry.options.get(CONF_RAW_FRAMES, DEFAULT_RAW_FRAMES):
+        result["rohrahmen"] = _safe_raw_frames(
+            hp, ids, [entry.data, entry.options, coordinator_data, devices]
+        )
+    return result
