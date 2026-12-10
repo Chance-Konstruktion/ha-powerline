@@ -45,6 +45,14 @@
       role_CCo: "Zentrale (Koordinator)",
       role_Station: "Teilnehmer",
       role_unknown: "unbekannt",
+      membership: "Netzwerkzugehörigkeit",
+      member: "Mitglied",
+      neighbour: "Nachbarstation",
+      membership_unknown: "unbekannt",
+      same_network: "Gleiches Netzwerk",
+      same_network_yes: "ja",
+      same_network_no: "nein",
+      legend_neighbour: "gestrichelt = Nachbarstation",
       badge_CCo: "Zentrale",
       quality_green: "sehr gut",
       quality_yellow: "gut",
@@ -97,6 +105,14 @@
       role_CCo: "Coordinator",
       role_Station: "Station",
       role_unknown: "unknown",
+      membership: "Network membership",
+      member: "Member",
+      neighbour: "Neighbour station",
+      membership_unknown: "Unknown",
+      same_network: "Same network",
+      same_network_yes: "yes",
+      same_network_no: "no",
+      legend_neighbour: "dashed ring = neighbour",
       badge_CCo: "Coordinator",
       quality_green: "very good",
       quality_yellow: "good",
@@ -586,6 +602,10 @@
           stroke-linejoin: round;
         }
         .node { cursor: pointer; }
+        .neighbour-ring {
+          fill: none; stroke: var(--secondary-text-color, #777);
+          stroke-width: 2; stroke-dasharray: 4 3; opacity: 0.95;
+        }
         .adapter-body { filter: drop-shadow(0 8px 11px rgba(0, 0, 0, 0.32)); }
         .adapter-photo { pointer-events: none; }
         .adapter-aura { fill: currentColor; opacity: 0.16; filter: blur(7px); }
@@ -846,17 +866,23 @@
       t.nodes.forEach((node) => {
         const p = this._positions[node.mac];
         if (!p) return;
+        const neighbour = node.membership === "neighbour";
         const nodeQuality = this._nodeQuality(node);
-        const fill = node.online
-          ? QUALITY_COLORS[nodeQuality] || QUALITY_COLORS.unknown
-          : QUALITY_COLORS.red;
-        const led = this._adapterLedState(node.mac);
+        const fill = neighbour
+          ? QUALITY_COLORS.unknown
+          : node.online
+            ? QUALITY_COLORS[nodeQuality] || QUALITY_COLORS.unknown
+            : QUALITY_COLORS.red;
+        const led = neighbour ? "off" : this._adapterLedState(node.mac);
         const sel =
           this._selected &&
           this._selected.kind === "node" &&
           this._selected.id === node.mac;
         const ringS = this._iconScale();
-        parts.push(`<g class="node" data-node="${this._escape(node.mac)}">`);
+        parts.push(`<g class="node${neighbour ? " neighbour" : ""}" data-node="${this._escape(node.mac)}">`);
+        if (neighbour) {
+          parts.push(`<circle class="neighbour-ring" cx="${p.x}" cy="${p.y}" r="${(30 * ringS).toFixed(1)}"></circle>`);
+        }
         if (node.role === "CCo") {
           parts.push(`<circle class="cco-ring" cx="${p.x}" cy="${p.y}" r="${(26 * ringS).toFixed(1)}"></circle>`);
         }
@@ -865,7 +891,13 @@
         }
         parts.push(this._adapterIconSvg(p, fill, led, node.online));
         const label = node.name === node.mac ? this._shortMac(node.mac) : node.name;
-        const sub = node.role === "CCo" ? this._t("badge_CCo") : "";
+        const sub = neighbour
+          ? this._t("neighbour")
+          : node.membership === "unknown"
+            ? this._t("membership_unknown")
+            : node.role === "CCo"
+              ? this._t("badge_CCo")
+              : "";
         parts.push(this._nodeLabelSvg(p, cx, cy, label, sub));
         parts.push(`</g>`);
       });
@@ -927,7 +959,12 @@
       const estimated = (this._topology.edges || []).some((e) => e.estimated)
         ? `<span style="--dot:transparent">${this._escape(this._t("legend_estimated"))}</span>`
         : "";
-      return `<div class="legend">${items}${estimated}</div>`;
+      const neighbours = (this._topology.nodes || []).some(
+        (node) => node.membership === "neighbour"
+      )
+        ? `<span style="--dot:transparent">${this._escape(this._t("legend_neighbour"))}</span>`
+        : "";
+      return `<div class="legend">${items}${estimated}${neighbours}</div>`;
     }
 
     _renderAnalysis() {
@@ -1137,9 +1174,23 @@
         if (node.manufacturer) rows.push([this._t("manufacturer"), node.manufacturer]);
         if (node.chipset) rows.push([this._t("chipset"), node.chipset]);
         rows.push([this._t("role"), this._roleLabel(node.role)]);
+        const membershipLabel = node.membership === "member"
+          ? this._t("member")
+          : node.membership === "neighbour"
+            ? this._t("neighbour")
+            : this._t("membership_unknown");
+        rows.push([this._t("membership"), membershipLabel]);
+        if (node.same_network !== null && node.same_network !== undefined) {
+          rows.push([
+            this._t("same_network"),
+            node.same_network ? this._t("same_network_yes") : this._t("same_network_no"),
+          ]);
+        }
         rows.push([this._t("status"), node.online ? this._t("online") : this._t("offline")]);
         rows.push([this._t("last_update"), this._formatTime(node.last_update)]);
-        controls = this._renderAdapterControls(node.mac);
+        if (node.membership === "member") {
+          controls = this._renderAdapterControls(node.mac);
+        }
       } else {
         const edge = this._topology.edges[this._selected.id];
         if (!edge) return "";
