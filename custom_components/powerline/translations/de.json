@@ -34,7 +34,8 @@
     "error": {
       "no_devices_found": "Keine Powerline-Adapter gefunden. Pr\u00fcfe ob die Adapter eingesteckt, gepairt und per Ethernet-Kabel verbunden sind. Home Assistant ben\u00f6tigt CAP_NET_RAW.",
       "no_interface": "Kein geeignetes Netzwerk-Interface gefunden. Stelle sicher, dass ein Ethernet-Kabel angeschlossen ist.",
-      "probe_unreachable": "Probe nicht erreichbar oder Token falsch."
+      "probe_unreachable": "Probe nicht erreichbar oder Token falsch.",
+      "discovery_failed": "Suche fehlgeschlagen: Das Netzwerk-Interface ist verschwunden oder der Raw-Socket-Zugriff wurde entzogen. Pr\u00fcfe das Interface und versuche es erneut."
     },
     "abort": {
       "already_configured": "Dieses Powerline-Netzwerk ist bereits konfiguriert.",

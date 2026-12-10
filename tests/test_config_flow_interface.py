@@ -218,3 +218,32 @@ def test_options_form_has_optional_power_sensor_selector():
     assert selector.config.domain == "sensor"
     assert selector.config.device_class == "power"
     assert selector.config.multiple is True
+
+def test_discovery_os_error_shows_own_error(monkeypatch, flow):
+    """(#23) An OSError from hp.discover() must end in its own error message,
+    not abort the flow with "Unknown error"."""
+    class FailingHomeplugAV:
+        def __init__(self, interface):
+            self.interface = interface
+
+        def discover(self, timeout):
+            raise OSError("interface vanished mid-discovery")
+
+    monkeypatch.setattr(cf, "HomeplugAV", FailingHomeplugAV)
+
+    result = asyncio.run(flow.async_step_user({CONF_INTERFACE: "enp0s19"}))
+
+    assert result["type"] == "form"
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": "discovery_failed"}
+
+
+def test_discovery_failed_error_is_translated():
+    """(#23) The discovery_failed key exists in all three language files."""
+    import json
+    import pathlib
+
+    base = pathlib.Path(cf.__file__).parent
+    for name in ("strings.json", "translations/en.json", "translations/de.json"):
+        data = json.loads((base / name).read_text(encoding="utf-8"))
+        assert data["config"]["error"]["discovery_failed"], name

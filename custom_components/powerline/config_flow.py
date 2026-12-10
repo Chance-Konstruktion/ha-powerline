@@ -101,13 +101,22 @@ class TpLinkPowerlineConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
 
                 hp = HomeplugAV(self._interface)
-                self._discovered = await self.hass.async_add_executor_job(
-                    hp.discover, 8.0
-                )
-
-                if self._discovered:
-                    return await self.async_step_confirm()
-                errors["base"] = "no_devices_found"
+                try:
+                    self._discovered = await self.hass.async_add_executor_job(
+                        hp.discover, 8.0
+                    )
+                except OSError as err:
+                    # The interface can vanish mid-discovery (USB dongle pulled,
+                    # CAP_NET_RAW revoked): without this catch the flow dies
+                    # with "Unknown error" instead of telling the user why.
+                    _LOGGER.warning(
+                        "Discovery on %s failed: %s", self._interface, err
+                    )
+                    errors["base"] = "discovery_failed"
+                else:
+                    if self._discovered:
+                        return await self.async_step_confirm()
+                    errors["base"] = "no_devices_found"
 
         return self.async_show_form(
             step_id="user",
