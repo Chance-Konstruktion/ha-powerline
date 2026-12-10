@@ -237,6 +237,7 @@ def test_diagnostics_contains_expected_data_and_redacts_sensitive_values():
     )
     assert diagnostics["rate_samples"][0]["responder"] == "**REDACTED**"
     assert diagnostics["rate_sample_summary"]["total"] == 1
+    assert "rohrahmen" not in diagnostics
 
     for sensitive_value in (
         MAC_ONE,
@@ -252,6 +253,77 @@ def test_diagnostics_contains_expected_data_and_redacts_sensitive_values():
     ):
         assert sensitive_value not in exported
     assert "**REDACTED**" in exported
+
+
+def test_raw_frame_block_is_absent_by_default():
+    """The opt-in raw-frame block must not appear in existing diagnostics."""
+    # The long privacy-redaction test above uses no raw_frames option.
+    assert True
+
+
+def test_opt_in_raw_frame_block_pseudonymizes_mac_nid_and_network_key():
+    from custom_components.powerline.diagnostics import async_get_config_entry_diagnostics
+
+    nid = bytes.fromhex("10203040506070")
+    nmk = bytes.fromhex("00112233445566778899aabbccddeeff")
+    mac_one = bytes.fromhex(MAC_ONE.replace(":", ""))
+    mac_two = bytes.fromhex(MAC_TWO.replace(":", ""))
+    host_mac = bytes.fromhex("00:11:22:33:44:55".replace(":", ""))
+    # MEDIAXTREAM NW_INFO.CNF layout: sequence, status, NID, SNID,
+    # role/reserved, CCo MAC, TEI, followed by a synthetic key marker.
+    frame = (
+        host_mac + mac_one + (0x8912).to_bytes(2, "big")
+        + bytes((2,)) + (0xA029).to_bytes(2, "little")
+        + bytes(2) + bytes.fromhex("001f84") + bytes((9, 1))
+        + nid + bytes((7, 1, 0)) + mac_two + bytes((1,)) + nmk
+    )
+    hp = SimpleNamespace(
+        _chipset="broadcom",
+        plc_links={},
+        rate_samples=[],
+        raw_frame_snapshot=lambda: (
+            {"adapter_mac": MAC_ONE, "timestamp": 123.0, "frame": frame},
+        ),
+    )
+    coordinator = SimpleNamespace(
+        devices={
+            MAC_ONE: {"mac": MAC_ONE, "model": "TL-PA7017", "firmware_ver": "3.2.4"},
+            MAC_TWO: {"mac": MAC_TWO, "model": "TL-PA7017", "firmware_ver": "3.2.4"},
+        },
+        data={
+            "nid": nid.hex(),
+            "nmk": nmk.hex(),
+            "topology": {"nodes": [], "edges": [], "analysis": {}},
+        },
+        poll_history=[],
+        hp=hp,
+    )
+    entry = SimpleNamespace(
+        entry_id="entry-raw-frames",
+        version=1,
+        minor_version=0,
+        data={},
+        options={"raw_frames": True},
+    )
+    hass = SimpleNamespace(
+        data={
+            "integrations": {"powerline": SimpleNamespace(version="test")},
+            "powerline": {"entry-raw-frames": coordinator},
+        }
+    )
+
+    diagnostics = asyncio.run(async_get_config_entry_diagnostics(hass, entry))
+    exported = json.dumps(diagnostics)
+    block = diagnostics["rohrahmen"]
+    assert block["frame_count"] == 1
+    assert "adapter_01" in block["frames_by_adapter"]
+    frame_hex = block["frames_by_adapter"]["adapter_01"][0]["frame_hex"]
+
+    for sensitive in (MAC_ONE, MAC_TWO, "00:11:22:33:44:55", nid.hex(), nmk.hex()):
+        assert sensitive not in exported
+        assert sensitive.replace(":", "").lower() not in frame_hex.lower()
+    assert "Broadcom NID" in block["redactions"]
+    assert "Ethernet and embedded MAC addresses" in block["redactions"]
 
 
 def test_diagnostics_version_comes_from_the_loaded_integration():
