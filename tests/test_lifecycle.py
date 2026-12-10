@@ -18,7 +18,7 @@ from custom_components.powerline.const import (
     CONF_TOPOLOGY_ALERTS,
     DOMAIN,
 )
-from custom_components.powerline.membership import MEMBER
+from custom_components.powerline.membership import MEMBER, NEIGHBOUR
 
 # conftest.py stubs homeassistant.const before this module is collected.
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
@@ -275,6 +275,93 @@ class TestSetupEntry(IsolatedAsyncioTestCase):
             entry.data["devices"],
         )
         self.assertEqual(1, len(hass.config_updates))
+
+    async def test_setup_migrates_legacy_neighbour_snapshot_as_neighbour(self):
+        """(#21) A legacy entry with same_network=False is stored as neighbour."""
+        hass = _SetupHass()
+        entry = _probe_entry({CONF_SIDEBAR_PANEL: False, CONF_SPATIAL_HUB: False})
+        legacy = {"mac": "54:FE:E3:00:00:0A", "same_network": False}
+        entry.data["devices"] = [legacy]
+
+        await self._setup(hass, entry)
+
+        self.assertEqual(
+            [{"mac": legacy["mac"], "same_network": False, "membership": NEIGHBOUR}],
+            entry.data["devices"],
+        )
+
+    async def test_known_member_is_demoted_when_discovery_reports_neighbour(self):
+        """(#21) A stored member later seen with same_network=False is stored
+        as neighbour; runtime values are still not persisted."""
+        hass = _SetupHass()
+        entry = _probe_entry({CONF_SIDEBAR_PANEL: False, CONF_SPATIAL_HUB: False})
+        mac = "54:FE:E3:00:00:0B"
+        entry.data["devices"] = [{"mac": mac, "membership": MEMBER, "model": "Neighbour"}]
+        await self._setup(hass, entry)
+        hass.config_updates.clear()
+
+        coordinator = hass.data[DOMAIN][entry.entry_id]
+        seen = coordinator._devices_seen_callbacks[0]
+        seen([{
+            **coordinator.devices[mac],
+            "same_network": False,
+            "tx_rate": 0,
+            "rx_rate": 0,
+            "_online": True,
+        }])
+
+        self.assertEqual(
+            [{
+                "mac": mac,
+                "membership": NEIGHBOUR,
+                "model": "Neighbour",
+                "same_network": False,
+            }],
+            entry.data["devices"],
+        )
+        self.assertEqual(1, len(hass.config_updates))
+
+    async def test_offline_member_without_data_stays_member(self):
+        """(#21) Missing membership data must never demote an own adapter."""
+        hass = _SetupHass()
+        entry = _probe_entry({CONF_SIDEBAR_PANEL: False, CONF_SPATIAL_HUB: False})
+        mac = "54:FE:E3:00:00:0C"
+        stored = {"mac": mac, "membership": MEMBER, "same_network": True}
+        entry.data["devices"] = [dict(stored)]
+        await self._setup(hass, entry)
+
+        coordinator = hass.data[DOMAIN][entry.entry_id]
+        seen = coordinator._devices_seen_callbacks[0]
+        # A station answering without any membership evidence ...
+        seen([{"mac": mac, "same_network": None, "tx_rate": 0, "rx_rate": 0}])
+        # ... and the bare offline record both leave the entry untouched.
+        seen([{"mac": mac, "membership": MEMBER, "_online": False}])
+
+        self.assertEqual([stored], entry.data["devices"])
+        self.assertEqual([], hass.config_updates)
+
+    async def test_unchanged_membership_does_not_update_entry(self):
+        """(#21) Re-seeing a known station unchanged writes nothing."""
+        hass = _SetupHass()
+        entry = _probe_entry({CONF_SIDEBAR_PANEL: False, CONF_SPATIAL_HUB: False})
+        member = {"mac": "54:FE:E3:00:00:0D", "membership": MEMBER, "same_network": True}
+        neighbour = {
+            "mac": "54:FE:E3:00:00:0E",
+            "membership": NEIGHBOUR,
+            "same_network": False,
+        }
+        entry.data["devices"] = [dict(member), dict(neighbour)]
+        await self._setup(hass, entry)
+
+        coordinator = hass.data[DOMAIN][entry.entry_id]
+        seen = coordinator._devices_seen_callbacks[0]
+        seen([
+            {**member, "tx_rate": 300, "rx_rate": 200, "_online": True},
+            {**neighbour, "tx_rate": 0, "rx_rate": 0, "_online": True},
+        ])
+
+        self.assertEqual([member, neighbour], entry.data["devices"])
+        self.assertEqual([], hass.config_updates)
 
     async def test_setup_preloads_notification_catalogs(self):
         """(#12) Alerts are raised from the poll callback on the event loop,

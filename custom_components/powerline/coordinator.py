@@ -97,6 +97,9 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Consecutive polls each known adapter did not answer.
         self._missed_polls: dict[str, int] = {}
         self._new_device_callbacks: list[Callable[[list[dict[str, Any]]], None]] = []
+        # Called with every station answered in a poll, known or new, so the
+        # config entry can keep its stored membership in sync (#21).
+        self._devices_seen_callbacks: list[Callable[[list[dict[str, Any]]], None]] = []
         self._new_link_callbacks: list[Callable[[list[dict[str, Any]]], None]] = []
         # MACs for which member entities have already been announced. A
         # neighbour/unknown station can become a member on a later poll.
@@ -133,7 +136,9 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for dev in initial_devices:
             mac = get_mac(dev)
             if mac:
-                self.devices[mac] = dev
+                # Copy: polls merge runtime values into this record, and the
+                # stored config entry snapshot must not see them (#21).
+                self.devices[mac] = dict(dev)
                 self._known_macs.add(mac)
                 if device_membership(dev) == MEMBER:
                     self._entity_macs.add(mac)
@@ -148,6 +153,12 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def register_new_device_callback(self, cb: Callable[[list[dict[str, Any]]], None]) -> None:
         """Register callback for when new devices are discovered."""
         self._new_device_callbacks.append(cb)
+
+    def register_devices_seen_callback(
+        self, cb: Callable[[list[dict[str, Any]]], None]
+    ) -> None:
+        """Register a callback for every station answered in a poll."""
+        self._devices_seen_callbacks.append(cb)
 
     def register_new_link_callback(
         self, cb: Callable[[list[dict[str, Any]]], None]
@@ -362,6 +373,20 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         cb(new_devices)
                     except Exception:
                         _LOGGER.exception("Error in new device callback")
+
+            # Known stations can change membership too (e.g. a later
+            # same_network=False). Hand the merged records of every station
+            # seen in this poll to the persistence callback (#21).
+            seen_devices = [
+                self.devices[mac]
+                for mac in sorted(m for m in seen_macs if m in self.devices)
+            ]
+            if seen_devices:
+                for cb in getattr(self, "_devices_seen_callbacks", ()):
+                    try:
+                        cb(seen_devices)
+                    except Exception:
+                        _LOGGER.exception("Error in devices seen callback")
 
             # Membership is independent of whether a station answered this
             # poll. Keep every station in plc_devices/topology, but only
