@@ -19,10 +19,11 @@ except ImportError:
 
 from .const import (
     CONF_INTERFACE,
+    CONF_HIDE_NEIGHBOURS,
     CONF_POWER_SENSORS,
+    CONF_RAW_FRAMES,
     CONF_PROBE_TOKEN,
     CONF_PROBE_URL,
-    CONF_RAW_FRAMES,
     CONF_SPATIAL_HUB,
     CONF_SCAN_INTERVAL,
     CONF_SIDEBAR_PANEL,
@@ -35,6 +36,7 @@ from .const import (
     CONF_WEB_REMOVE,
     DEFAULT_SPATIAL_HUB,
     DEFAULT_RAW_FRAMES,
+    DEFAULT_HIDE_NEIGHBOURS,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SIDEBAR_PANEL,
     DEFAULT_TOPOLOGY_ALERTS,
@@ -49,6 +51,7 @@ from .const import (
 from . import tplink_web
 from .homeplug import HomeplugAV, find_interface, is_available, list_interfaces
 from .remote import ProbeError, RemoteHomeplug, normalize_probe_url
+from .membership import MEMBER, device_membership
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -162,7 +165,12 @@ class TpLinkPowerlineConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Step 2: Show discovered devices, user confirms."""
         if user_input is not None:
-            count = len(self._discovered)
+            for dev in self._discovered:
+                dev["membership"] = device_membership(dev)
+            count = sum(
+                1 for dev in self._discovered
+                if device_membership(dev) == MEMBER
+            )
             title = "Powerline"
 
             return self.async_create_entry(
@@ -175,14 +183,21 @@ class TpLinkPowerlineConfigFlow(ConfigFlow, domain=DOMAIN):
                 },
             )
 
-        # Show what we found
+        # Show all detected stations, but label membership and count members
+        # only. Neighbours remain available for the topology/diagnostic view.
+        member_count = sum(
+            1 for dev in self._discovered
+            if device_membership(dev) == MEMBER
+        )
         device_lines = []
         for dev in self._discovered:
+            membership = device_membership(dev)
+            dev["membership"] = membership
             mac = dev.get("mac", dev.get("plcmac", "?"))
             fw = dev.get("firmware_ver", "")
             tx = dev.get("tx_rate", 0)
             rx = dev.get("rx_rate", 0)
-            info = f"MAC: {mac}"
+            info = f"[{membership}] MAC: {mac}"
             if fw:
                 info += f" | FW: {fw}"
             if tx or rx:
@@ -196,7 +211,7 @@ class TpLinkPowerlineConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema({}),
             description_placeholders={
                 "devices": description,
-                "count": str(len(self._discovered)),
+                "count": str(member_count),
             },
         )
 
@@ -331,6 +346,11 @@ class TpLinkPowerlineOptionsFlow(OptionsFlow):
         current_raw_frames = bool(
             self.config_entry.options.get(CONF_RAW_FRAMES, DEFAULT_RAW_FRAMES)
         )
+        current_hide_neighbours = bool(
+            self.config_entry.options.get(
+                CONF_HIDE_NEIGHBOURS, DEFAULT_HIDE_NEIGHBOURS
+            )
+        )
 
         current_power_sensors = list(
             self.config_entry.options.get(CONF_POWER_SENSORS, []) or []
@@ -348,6 +368,9 @@ class TpLinkPowerlineOptionsFlow(OptionsFlow):
                     vol.Required(CONF_TOPOLOGY_ALERTS, default=current_alerts): bool,
                     vol.Required(
                         CONF_SPATIAL_HUB, default=current_spatial
+                    ): bool,
+                    vol.Required(
+                        CONF_HIDE_NEIGHBOURS, default=current_hide_neighbours
                     ): bool,
                     vol.Required(
                         CONF_RAW_FRAMES, default=current_raw_frames

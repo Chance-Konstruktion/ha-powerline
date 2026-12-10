@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
-import re
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -13,6 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_RAW_FRAMES, DEFAULT_RAW_FRAMES, DOMAIN
+from .membership import device_membership
 
 # async_redact_data applies these keys recursively, including inside config
 # entries and raw protocol samples. Topology and poll records are also rebuilt
@@ -65,7 +65,7 @@ MAX_RATE_SAMPLES = 200
 
 
 def _collect_raw_frame_secrets(value: Any, key: str = "") -> set[bytes]:
-    """Collect binary/hex network identifiers and keys for dump-local masking."""
+    """Collect known network identifiers and keys for dump-local masking."""
     found: set[bytes] = set()
     secret_keys = {
         "nid", "network_id", "network_identifier", "nmk", "dak",
@@ -83,7 +83,7 @@ def _collect_raw_frame_secrets(value: Any, key: str = "") -> set[bytes]:
             found.add(value)
         elif isinstance(value, str):
             text = value.strip().replace(":", "").replace("-", "")
-            if 14 <= len(text) <= 128 and len(text) % 2 == 0 and re.fullmatch(r"[0-9a-fA-F]+", text):
+            if 14 <= len(text) <= 128 and len(text) % 2 == 0:
                 try:
                     found.add(bytes.fromhex(text))
                 except ValueError:
@@ -117,7 +117,7 @@ def _safe_raw_frames(
     ids: dict[str, str],
     sensitive_sources: list[Any],
 ) -> dict[str, Any]:
-    """Export response frames per adapter with MAC/NID/key pseudonyms."""
+    """Export bounded response samples with frame-layout-aware MAC/NID masking."""
     snapshot = getattr(hp, "raw_frame_snapshot", None)
     if not callable(snapshot):
         return {"frames_by_adapter": {}, "frame_count": 0, "redactions": []}
@@ -126,13 +126,17 @@ def _safe_raw_frames(
     secrets: set[bytes] = set()
     for source in sensitive_sources:
         secrets.update(_collect_raw_frame_secrets(source))
-    macs = {
-        mac: bytes(int(part, 16) for part in mac.split(":"))
-        for mac in ids
-        if isinstance(mac, str) and len(mac.split(":")) == 6
-    }
+    known_macs: set[bytes] = set()
+    for mac in ids:
+        try:
+            raw_mac = bytes.fromhex(mac.replace(":", "").replace("-", ""))
+        except (AttributeError, ValueError):
+            continue
+        if len(raw_mac) == 6:
+            known_macs.add(raw_mac)
+
     frames_by_adapter: dict[str, list[dict[str, Any]]] = {}
-    redactions = {"Ethernet and embedded MAC addresses"}
+    redactions: set[str] = set()
 
     for item in snapshot():
         if not isinstance(item, dict):
@@ -148,53 +152,164 @@ def _safe_raw_frames(
         adapter_id = ids.get(source_mac, "unknown_adapter")
         safe = bytearray(original)
 
-        # Replace known adapter MACs wherever they occur, including embedded
-        # CCo/peer addresses inside vendor response payloads.
-        for mac_bytes in macs.values():
-            pseudonym = bytearray(_dump_pseudonym(mac_bytes, salt, b"mac"))
-            pseudonym[0] = (pseudonym[0] & 0xFC) | 0x02
-            safe = bytearray(bytes(safe).replace(mac_bytes, bytes(pseudonym)))
+        # Aliases are numbered independently per frame and reused within it,
+        # preserving equality relationships without stable cross-export IDs.
+        mac_aliases: dict[bytes, bytes] = {}
+        nid_aliases: dict[bytes, bytes] = {}
 
-        # Also pseudonymise the Ethernet source/destination even when they are
-        # not part of the current topology (for example the HA host MAC).
-        for offset in (0, 6):
-            mac_bytes = original[offset:offset + 6]
-            if mac_bytes in (bytes(6), b"\xff" * 6) or mac_bytes[0] & 1:
-                continue
-            pseudonym = bytearray(_dump_pseudonym(mac_bytes, salt, b"mac"))
-            pseudonym[0] = (pseudonym[0] & 0xFC) | 0x02
-            safe = bytearray(bytes(safe).replace(mac_bytes, bytes(pseudonym)))
+        def mac_alias(value: bytes) -> bytes:
+            if value not in mac_aliases:
+                number = len(mac_aliases) + 1
+                pseudo = bytearray(
+                    _dump_pseudonym(value, salt, b"frame-mac-" + number.to_bytes(2, "big"))
+                )
+                pseudo[0] = (pseudo[0] & 0xFC) | 0x02
+                mac_aliases[value] = bytes(pseudo)
+            return mac_aliases[value]
 
-        # Replace identifiers/keys surfaced by the coordinator/config entry.
+        def nid_alias(value: bytes) -> bytes:
+            if value not in nid_aliases:
+                number = len(nid_aliases) + 1
+                nid_aliases[value] = _dump_pseudonym(
+                    value, salt, b"frame-nid-" + number.to_bytes(2, "big")
+                )
+            return nid_aliases[value]
+
+        def mask_mac(offset: int) -> None:
+            if offset >= 0 and offset + 6 <= len(original):
+                value = original[offset:offset + 6]
+                safe[offset:offset + 6] = mac_alias(value)
+
+        def mask_nid(offset: int) -> None:
+            if offset >= 0 and offset + 7 <= len(original):
+                value = original[offset:offset + 7]
+                safe[offset:offset + 7] = nid_alias(value)
+
+        # Ethernet addresses are present on every captured frame, including
+        # host and neighbouring stations not known to the coordinator.
+        mask_mac(0)
+        mask_mac(6)
+        redactions.add("Ethernet destination/source MACs")
+
+        if ethertype == 0x88E1 and mmv == 1 and mmtype == 0x0015:
+            # CC_DISCOVER_LIST.CNF: count at 19; 12-byte station records,
+            # with station MAC at the start of each record (parser contract).
+            if len(original) > 19:
+                count = original[19]
+                offset = 20
+                for _ in range(count):
+                    if offset + 12 > len(original):
+                        break
+                    mask_mac(offset)
+                    offset += 12
+                redactions.add("CC_DISCOVER_LIST station MACs")
+
+        elif ethertype == 0x8912 and mmv == 2 and mmtype == 0x6046:
+            # Status indication carries scalar state/rates after the Ethernet
+            # header; there are no additional address fields in its layout.
+            redactions.add("MEDIAXTREAM status Ethernet MACs")
+
+        elif ethertype == 0x8912 and mmv == 2 and mmtype == 0xA029:
+            # §3 PROTOCOL.md: payload[0] is network count, followed by 17-byte
+            # records: NID(7), SNID, TEI, role, CCo MAC(6), security/flag.
+            if len(original) > 23:
+                count = original[23]
+                offset = 24
+                for _ in range(count):
+                    if offset + 17 > len(original):
+                        break
+                    mask_nid(offset)
+                    mask_mac(offset + 10)
+                    offset += 17
+                # A029 may append a counted station list. Each full entry is
+                # MAC(6), TEI(1), bridge MAC(6), and optional rate fields.
+                if offset < len(original):
+                    station_count = original[offset]
+                    if station_count and offset + 1 + station_count * 13 <= len(original):
+                        offset += 1
+                        for _ in range(station_count):
+                            if offset + 13 > len(original):
+                                break
+                            mask_mac(offset)
+                            mask_mac(offset + 7)
+                            if offset + 17 <= len(original):
+                                offset += 17
+                            elif offset + 15 <= len(original):
+                                offset += 15
+                            else:
+                                offset += 13
+                    else:
+                        # Some firmware emits an implicit list without a count.
+                        while offset + 6 <= len(original):
+                            if original[offset:offset + 6] == bytes(6):
+                                break
+                            mask_mac(offset)
+                            offset += 13 if offset + 13 <= len(original) else 6
+                redactions.add("MEDIAXTREAM A029 network NIDs and station MACs")
+
+        elif ethertype == 0x8912 and mmv == 2 and mmtype in (0xA02D, 0xA033):
+            # Network Stats / Link Stats: count followed by 10-byte records
+            # (MAC(6), TX(2 LE), RX(2 LE)).
+            if len(original) > 23:
+                count = original[23]
+                offset = 24
+                for _ in range(count):
+                    if offset + 10 > len(original):
+                        break
+                    mask_mac(offset)
+                    offset += 10
+                redactions.add("MEDIAXTREAM station-stat MACs")
+
+        elif ethertype == 0x8912 and mmv == 2 and mmtype == 0xA04D:
+            # Station Info confirmation: three-byte response prefix, then MAC.
+            if len(original) >= 32:
+                mask_mac(26)
+                redactions.add("MEDIAXTREAM Station Info MAC")
+
+        elif ethertype == 0x88E1 and mmv == 1 and mmtype == 0xA049:
+            # QCA NW_STATS: OUI(3), count, then 10-byte station records.
+            if len(original) > 22:
+                count = original[22]
+                offset = 23
+                for _ in range(count):
+                    if offset + 10 > len(original):
+                        break
+                    mask_mac(offset)
+                    offset += 10
+                redactions.add("QCA NW_STATS station MACs")
+
+        elif ethertype == 0x88E1 and mmv == 1 and mmtype == 0xA075:
+            # NW_INFO_STATS has no stable field map across firmware revisions;
+            # pseudonymize its full QCA payload, preserving length and header.
+            if len(original) > 22:
+                safe[22:] = _dump_pseudonym(original[22:], salt, b"qca-nw-info-stats")
+                redactions.add("QCA NW_INFO_STATS opaque payload")
+
+        elif ethertype == 0x88E1 and mmv == 1 and mmtype == 0xA039:
+            # Firmware revisions move QCA network-info fields; mask its payload.
+            if len(original) > 22:
+                safe[22:] = _dump_pseudonym(original[22:], salt, b"qca-network-info")
+                redactions.add("QCA network-info payload")
+
+        elif ethertype == 0x88E1 and mmv == 0 and mmtype == 0xA0B1:
+            # PIB module reads may include NMK/DAK bytes; never export contents.
+            if len(original) > 20:
+                safe[20:] = _dump_pseudonym(original[20:], salt, b"qca-PIB-data")
+                redactions.add("QCA PIB data/key material")
+
+        # Also remove known adapters and network keys from any other response
+        # layouts. Reuse this frame's aliases, so repeated values stay equal.
+        for value in known_macs:
+            if value in bytes(safe):
+                safe = bytearray(bytes(safe).replace(value, mac_alias(value)))
         for secret in secrets:
-            if secret and secret in original:
+            if secret and secret in bytes(safe):
                 safe = bytearray(
                     bytes(safe).replace(
                         secret, _dump_pseudonym(secret, salt, b"network-secret")
                     )
                 )
-                redactions.add("NID/network keys")
-
-        # MEDIAXTREAM NW_INFO carries a seven-byte NID and embedded CCo MAC.
-        if ethertype == 0x8912 and mmv == 2 and mmtype == 0xA029:
-            if len(safe) >= 31:
-                safe[24:31] = _dump_pseudonym(original[24:31], salt, b"nid")
-                redactions.add("Broadcom NID")
-            if len(safe) >= 40:
-                embedded_mac = original[34:40]
-                pseudo = bytearray(_dump_pseudonym(embedded_mac, salt, b"mac"))
-                pseudo[0] = (pseudo[0] & 0xFC) | 0x02
-                safe[34:40] = pseudo
-        # Firmware revisions move QCA network-info fields; mask that payload.
-        elif ethertype == 0x88E1 and mmv == 1 and mmtype == 0xA039:
-            if len(safe) > 20:
-                safe[20:] = _dump_pseudonym(original[20:], salt, b"qca-network-info")
-                redactions.add("QCA network-info payload")
-        # PIB module reads may include NMK/DAK bytes: never export PIB contents.
-        elif ethertype == 0x88E1 and mmv == 0 and mmtype == 0xA0B1:
-            if len(safe) > 20:
-                safe[20:] = _dump_pseudonym(original[20:], salt, b"qca-PIB-data")
-                redactions.add("QCA PIB data/key material")
+                redactions.add("Known NID/network keys")
 
         frames_by_adapter.setdefault(adapter_id, []).append(
             {
@@ -284,6 +399,8 @@ def _safe_adapters(
                 "rx_rate": device.get("rx_rate", 0),
                 "online": bool(device.get("_online", device.get("online", True))),
                 "role": device.get("role") or "",
+                "same_network": device.get("same_network"),
+                "membership": device_membership(device),
                 "capability": device.get("capability"),
                 "capabilities": device.get("capabilities")
                 if isinstance(device.get("capabilities"), dict)
@@ -333,6 +450,8 @@ def _safe_topology(topology: Any, ids: dict[str, str]) -> dict[str, Any]:
                 "chipset": node.get("chipset") or "",
                 "role": node.get("role") or "",
                 "online": bool(node.get("online", True)),
+                "same_network": node.get("same_network"),
+                "membership": node.get("membership") or "unknown",
                 "last_update": node.get("last_update"),
             }
         )
@@ -417,6 +536,8 @@ def _safe_poll_history(
                     "chipset": device.get("chipset") or "",
                     "tx_rate": device.get("tx_rate", 0),
                     "rx_rate": device.get("rx_rate", 0),
+                    "same_network": device.get("same_network"),
+                    "membership": device_membership(device),
                 }
             )
         result.append(
@@ -429,6 +550,10 @@ def _safe_poll_history(
                 "state_query_error_type": poll.get("state_query_error_type"),
                 "devices": devices,
             }
+        )
+    if entry.options.get(CONF_RAW_FRAMES, DEFAULT_RAW_FRAMES):
+        result["rohrahmen"] = _safe_raw_frames(
+            hp, ids, [entry.data, entry.options, coordinator_data, devices]
         )
     return result
 
@@ -465,7 +590,7 @@ async def async_get_config_entry_diagnostics(
     entry_data = async_redact_data(dict(entry.data), TO_REDACT)
     options = async_redact_data(dict(entry.options), TO_REDACT)
 
-    result = {
+    return {
         "integration": {"domain": DOMAIN, "version": _integration_version(hass)},
         "entry": {
             "version": entry.version,
@@ -494,8 +619,3 @@ async def async_get_config_entry_diagnostics(
             ),
         },
     }
-    if entry.options.get(CONF_RAW_FRAMES, DEFAULT_RAW_FRAMES):
-        result["rohrahmen"] = _safe_raw_frames(
-            hp, ids, [entry.data, entry.options, coordinator_data, devices]
-        )
-    return result

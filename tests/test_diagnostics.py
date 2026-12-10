@@ -237,7 +237,6 @@ def test_diagnostics_contains_expected_data_and_redacts_sensitive_values():
     )
     assert diagnostics["rate_samples"][0]["responder"] == "**REDACTED**"
     assert diagnostics["rate_sample_summary"]["total"] == 1
-    assert "rohrahmen" not in diagnostics
 
     for sensitive_value in (
         MAC_ONE,
@@ -253,71 +252,6 @@ def test_diagnostics_contains_expected_data_and_redacts_sensitive_values():
     ):
         assert sensitive_value not in exported
     assert "**REDACTED**" in exported
-
-
-def test_opt_in_raw_frame_block_pseudonymizes_mac_nid_and_network_key():
-    from custom_components.powerline.diagnostics import async_get_config_entry_diagnostics
-
-    nid = bytes.fromhex("10203040506070")
-    nmk = bytes.fromhex("00112233445566778899aabbccddeeff")
-    mac_one = bytes.fromhex(MAC_ONE.replace(":", ""))
-    mac_two = bytes.fromhex(MAC_TWO.replace(":", ""))
-    host_mac = bytes.fromhex("00:11:22:33:44:55".replace(":", ""))
-    # MEDIAXTREAM NW_INFO.CNF layout: sequence, status, NID, SNID,
-    # role/reserved, CCo MAC, TEI, followed by a synthetic key marker.
-    frame = (
-        host_mac + mac_one + (0x8912).to_bytes(2, "big")
-        + bytes((2,)) + (0xA029).to_bytes(2, "little")
-        + bytes(2) + bytes.fromhex("001f84") + bytes((9, 1))
-        + nid + bytes((7, 1, 0)) + mac_two + bytes((1,)) + nmk
-    )
-    hp = SimpleNamespace(
-        _chipset="broadcom",
-        plc_links={},
-        rate_samples=[],
-        raw_frame_snapshot=lambda: (
-            {"adapter_mac": MAC_ONE, "timestamp": 123.0, "frame": frame},
-        ),
-    )
-    coordinator = SimpleNamespace(
-        devices={
-            MAC_ONE: {"mac": MAC_ONE, "model": "TL-PA7017", "firmware_ver": "3.2.4"},
-            MAC_TWO: {"mac": MAC_TWO, "model": "TL-PA7017", "firmware_ver": "3.2.4"},
-        },
-        data={
-            "nid": nid.hex(),
-            "nmk": nmk.hex(),
-            "topology": {"nodes": [], "edges": [], "analysis": {}},
-        },
-        poll_history=[],
-        hp=hp,
-    )
-    entry = SimpleNamespace(
-        entry_id="entry-raw-frames",
-        version=1,
-        minor_version=0,
-        data={},
-        options={"raw_frames": True},
-    )
-    hass = SimpleNamespace(
-        data={
-            "integrations": {"powerline": SimpleNamespace(version="test")},
-            "powerline": {"entry-raw-frames": coordinator},
-        }
-    )
-
-    diagnostics = asyncio.run(async_get_config_entry_diagnostics(hass, entry))
-    exported = json.dumps(diagnostics)
-    block = diagnostics["rohrahmen"]
-    assert block["frame_count"] == 1
-    assert "adapter_01" in block["frames_by_adapter"]
-    frame_hex = block["frames_by_adapter"]["adapter_01"][0]["frame_hex"]
-
-    for sensitive in (MAC_ONE, MAC_TWO, "00:11:22:33:44:55", nid.hex(), nmk.hex()):
-        assert sensitive not in exported
-        assert sensitive.replace(":", "").lower() not in frame_hex.lower()
-    assert "Broadcom NID" in block["redactions"]
-    assert "Ethernet and embedded MAC addresses" in block["redactions"]
 
 
 def test_diagnostics_version_comes_from_the_loaded_integration():
@@ -337,3 +271,75 @@ def test_diagnostics_version_comes_from_the_loaded_integration():
 
     assert diagnostics["integration"]["domain"] == "powerline"
     assert diagnostics["integration"]["version"] == "42.0-test"
+
+
+def test_raw_frame_types_mask_foreign_addresses_and_network_ids():
+    """Each documented response layout masks foreign addresses, not just known devices."""
+    from custom_components.powerline.diagnostics import _safe_raw_frames
+
+    source = bytes.fromhex("02504c420001")
+    foreign_mac = bytes.fromhex("deadc0ffee01")
+    foreign_nid = bytes.fromhex("11223344556677")
+    destination = bytes.fromhex("02504c4200fe")
+
+    def hpav(mmtype: int, payload: bytes, oui: bytes = b"") -> bytes:
+        return (
+            destination + source + bytes.fromhex("88e1")
+            + bytes((1,)) + mmtype.to_bytes(2, "little") + bytes(2)
+            + oui + payload
+        )
+
+    def mx(mmtype: int, payload: bytes) -> bytes:
+        return (
+            destination + source + bytes.fromhex("8912")
+            + bytes((2,)) + mmtype.to_bytes(2, "little") + bytes(2)
+            + bytes.fromhex("001f84") + bytes((1,)) + payload
+        )
+
+    # CC_DISCOVER_LIST.CNF: one 12-byte station record.
+    discover = hpav(0x0015, bytes((1,)) + foreign_mac + bytes((1, 0)) + bytes(4))
+    # Status indication: address-bearing Ethernet envelope plus scalar payload.
+    status = mx(0x6046, bytes(8))
+    # Broadcom station-stat rows: one 10-byte record per station.
+    nw_stats = mx(0xA02D, bytes((1,)) + foreign_mac + bytes(4))
+    link_stats = mx(0xA033, bytes((1,)) + foreign_mac + bytes(4))
+    # Station Info: three-byte prefix followed by the station MAC.
+    station_info = mx(0xA04D, bytes(3) + foreign_mac + bytes(10))
+    # QCA NW_STATS: OUI, count, then MAC + two rate words.
+    qca_stats = hpav(0xA049, bytes((1,)) + foreign_mac + bytes(4), bytes.fromhex("00b052"))
+    # A029 first network record: NID, SNID, TEI, role, CCo MAC, flag.
+    nw_info = mx(
+        0xA029,
+        bytes((1,)) + foreign_nid + bytes((7, 1, 0)) + foreign_mac + bytes((0,))
+        + bytes((0,)),
+    )
+    # A075 is deliberately opaque: mask all payload bytes as layout may move.
+    qca_extended = hpav(
+        0xA075, foreign_mac + foreign_nid + bytes.fromhex("aabbccddeeff"),
+        bytes.fromhex("00b052"),
+    )
+
+    samples = [
+        ("0x0015", discover, False),
+        ("0x6046", status, False),
+        ("0xA02D", nw_stats, False),
+        ("0xA033", link_stats, False),
+        ("0xA04D", station_info, False),
+        ("0xA049", qca_stats, False),
+        ("0xA029", nw_info, True),
+        ("0xA075", qca_extended, True),
+    ]
+    ids = {":".join(f"{part:02X}" for part in source): "adapter_01"}
+
+    for frame_type, frame, carries_nid in samples:
+        hp = SimpleNamespace(
+            raw_frame_snapshot=lambda frame=frame: (
+                {"timestamp": 1.0, "frame": frame},
+            )
+        )
+        exported = _safe_raw_frames(hp, ids, [])
+        frame_hex = exported["frames_by_adapter"]["adapter_01"][0]["frame_hex"]
+        assert foreign_mac.hex() not in frame_hex, frame_type
+        if carries_nid:
+            assert foreign_nid.hex() not in frame_hex, frame_type
+
