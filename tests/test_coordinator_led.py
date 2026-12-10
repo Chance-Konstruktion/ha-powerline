@@ -25,6 +25,8 @@ class TestCoordinatorLed(IsolatedAsyncioTestCase):
             hass=_FakeHass(result=True),
             hp=types.SimpleNamespace(set_led=MagicMock(return_value=True)),
             led_states={},
+            devices={"AA:BB:CC:DD:EE:FF": {"same_network": True}},
+            is_member_adapter=lambda mac: True,
         )
 
         result = await TpLinkPowerlineCoordinator.async_set_led(fake, "AA:BB:CC:DD:EE:FF", True)
@@ -37,6 +39,8 @@ class TestCoordinatorLed(IsolatedAsyncioTestCase):
             hass=_FakeHass(exc=RuntimeError("executor failed")),
             hp=types.SimpleNamespace(set_led=MagicMock(return_value=True)),
             led_states={},
+            devices={"AA:BB:CC:DD:EE:FF": {"same_network": True}},
+            is_member_adapter=lambda mac: True,
         )
 
         result = await TpLinkPowerlineCoordinator.async_set_led(fake, "AA:BB:CC:DD:EE:FF", False)
@@ -54,6 +58,8 @@ class TestCoordinatorLed(IsolatedAsyncioTestCase):
             hass=_TimeoutHass(),
             hp=types.SimpleNamespace(set_led=MagicMock()),
             led_states={},
+            devices={"AA:BB:CC:DD:EE:FF": {"same_network": True}},
+            is_member_adapter=lambda mac: True,
         )
 
         # Patch LED_SET_TIMEOUT to something tiny so the test is fast
@@ -73,7 +79,10 @@ class TestCoordinatorLed(IsolatedAsyncioTestCase):
 class TestCoordinatorAllLeds(IsolatedAsyncioTestCase):
     async def test_applies_to_every_adapter_and_refreshes(self):
         fake = types.SimpleNamespace(
-            devices={"AA:BB:CC:DD:EE:01": {}, "AA:BB:CC:DD:EE:02": {}},
+            devices={
+                "AA:BB:CC:DD:EE:01": {"same_network": True},
+                "AA:BB:CC:DD:EE:02": {"same_network": True},
+            },
             led_states={},
             async_set_led=AsyncMock(return_value=True),
             async_update_listeners=MagicMock(),
@@ -108,7 +117,10 @@ class TestCoordinatorAllLeds(IsolatedAsyncioTestCase):
         # close ack, so async_set_led returns False even though the LED changed.
         # The dashboard must still show the requested state for every adapter.
         fake = types.SimpleNamespace(
-            devices={"AA:BB:CC:DD:EE:01": {}, "AA:BB:CC:DD:EE:02": {}},
+            devices={
+                "AA:BB:CC:DD:EE:01": {"same_network": True},
+                "AA:BB:CC:DD:EE:02": {"same_network": True},
+            },
             led_states={"AA:BB:CC:DD:EE:01": True, "AA:BB:CC:DD:EE:02": True},
             async_set_led=AsyncMock(return_value=False),  # ack missing on both
             async_update_listeners=MagicMock(),

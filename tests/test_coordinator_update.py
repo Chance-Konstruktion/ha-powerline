@@ -13,6 +13,12 @@ from custom_components.powerline.coordinator import (
 )
 from custom_components.powerline.const import TOPOLOGY_EVENT, get_mac
 from custom_components.powerline.topology import TopologyManager
+from custom_components.powerline.membership import (
+    MEMBER,
+    device_membership,
+    member_devices,
+    restore_legacy_membership,
+)
 
 # Use uppercase MACs so get_mac() normalisation is a no-op.
 MAC_A = "AA:BB:CC:DD:EE:01"
@@ -20,7 +26,12 @@ MAC_B = "AA:BB:CC:DD:EE:02"
 
 
 def _make_device(mac, tx=100, rx=50):
-    return {"mac": mac, "tx_rate": tx, "rx_rate": rx}
+    return {
+        "mac": mac,
+        "same_network": True,
+        "tx_rate": tx,
+        "rx_rate": rx,
+    }
 
 
 class _FakeBus:
@@ -90,6 +101,7 @@ def _build_coordinator(discover_result, state_result=None):
     coord._known_macs = set()
     coord._missed_polls = {}
     coord._new_device_callbacks = []
+    coord._entity_macs = set()
     coord.led_states = {}
     coord.power_saving_states = {}
     coord.qos_states = {}
@@ -112,6 +124,8 @@ def _preload(coord, devices):
         if mac:
             coord.devices[mac] = dict(dev)
             coord._known_macs.add(mac)
+            if device_membership(dev) == MEMBER:
+                coord._entity_macs.add(mac)
 
 
 async def _poll_until_offline(coord):
@@ -136,6 +150,105 @@ class TestAsyncUpdateData(IsolatedAsyncioTestCase):
         self.assertEqual(data["slowest_link_mac"], MAC_A)
         # Both adapters online -> no problem.
         self.assertFalse(data["network_problem"])
+
+    async def test_local_responder_without_phy_rate_is_member_and_gets_entities(self):
+        local = {
+            "mac": MAC_A,
+            "_local_responder": True,
+            "same_network": None,
+            "tx_rate": 0,
+            "rx_rate": 0,
+        }
+        coord = _build_coordinator(discover_result=[local])
+
+        data = await coord._async_update_data()
+
+        self.assertEqual(data["plc_device_count"], 1)
+        self.assertEqual(data["plc_device_count_total"], 1)
+        self.assertEqual(data["plc_unknown_station_count"], 0)
+        self.assertTrue(coord.adapter_online(MAC_A))
+        self.assertIn(MAC_A, coord._entity_macs)
+        coord.hp.query_device_states.assert_called_once_with([MAC_A])
+
+    async def test_legacy_snapshot_member_stays_counted_when_offline(self):
+        saved = {
+            "mac": MAC_B,
+            "model": "Older adapter",
+        }
+        restored = restore_legacy_membership([saved])
+        coord = _build_coordinator(discover_result=[])
+        _preload(coord, restored)
+
+        data = await _poll_until_offline(coord)
+
+        self.assertEqual(device_membership(coord.devices[MAC_B]), MEMBER)
+        self.assertIn(MAC_B, coord._entity_macs)
+        self.assertFalse(coord.adapter_online(MAC_B))
+        self.assertEqual(data["plc_device_count"], 0)
+        self.assertEqual(data["plc_device_count_total"], 1)
+        self.assertTrue(data["network_problem"])
+
+    async def test_neighbour_is_visible_but_excluded_from_counts_health_and_entities(self):
+        neighbour_mac = "AA:BB:CC:DD:EE:04"
+        devices = [
+            {
+                **_make_device(MAC_A, tx=200, rx=100),
+                "_broadcom_discovered": True,
+                "same_network": True,
+            },
+            {
+                **_make_device(MAC_B, tx=300, rx=150),
+                "_broadcom_discovered": True,
+                "same_network": True,
+            },
+            {
+                **_make_device("AA:BB:CC:DD:EE:03", tx=400, rx=350),
+                "_broadcom_discovered": True,
+                "same_network": True,
+            },
+            {
+                "mac": neighbour_mac,
+                "same_network": False,
+                "tei": 1,
+                "snid": 0,
+                "tx_rate": 0,
+                "rx_rate": 0,
+            },
+        ]
+        coord = _build_coordinator(discover_result=devices)
+        callback_received = []
+        coord.register_new_device_callback(callback_received.extend)
+
+        data = await coord._async_update_data()
+
+        self.assertEqual(data["plc_device_count"], 3)
+        self.assertEqual(data["plc_device_count_total"], 3)
+        self.assertEqual(data["plc_neighbour_count"], 1)
+        self.assertEqual(data["plc_unknown_station_count"], 0)
+        self.assertFalse(data["network_problem"])
+        self.assertEqual(data["slowest_link"], 100)
+        self.assertEqual(data["slowest_link_mac"], MAC_A)
+        self.assertEqual(set(data["plc_rates"]), {MAC_A, MAC_B, "AA:BB:CC:DD:EE:03"})
+        self.assertEqual(len(callback_received), 4)
+        self.assertIn(neighbour_mac, {get_mac(device) for device in callback_received})
+        self.assertEqual(len(member_devices(callback_received)), 3)
+        self.assertEqual(len(data["topology"]["nodes"]), 4)
+        neighbour = next(
+            node for node in data["topology"]["nodes"] if node["mac"] == neighbour_mac
+        )
+        self.assertEqual(neighbour["membership"], "neighbour")
+        self.assertFalse(any(
+            neighbour_mac in (edge["source"], edge["destination"])
+            for edge in data["topology"]["edges"]
+        ))
+        self.assertEqual(
+            coord.hp.query_device_states.call_args.args[0],
+            sorted([MAC_A, MAC_B, "AA:BB:CC:DD:EE:03"]),
+        )
+        self.assertTrue(any(
+            event_type == TOPOLOGY_EVENT and event["event"] == "neighbour_seen"
+            for event_type, event in coord.hass.bus.events
+        ))
 
     async def test_new_device_triggers_callback(self):
         device = _make_device(MAC_A)
@@ -371,7 +484,7 @@ class TestAdapterOnline(IsolatedAsyncioTestCase):
     def test_known_device_without_flag_defaults_online(self):
         # Before the first poll a device has no _online flag yet.
         coord = _build_coordinator(discover_result=[])
-        coord.devices = {MAC_A: {"mac": MAC_A}}
+        coord.devices = {MAC_A: {"mac": MAC_A, "same_network": True}}
         self.assertTrue(coord.adapter_online(MAC_A))
 
 
