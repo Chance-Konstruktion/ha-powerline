@@ -100,8 +100,8 @@ class ControlMixin:
         clen = min(QCA_PIB_CHUNK, QCA_PIB_SIZE - cstart)
         time.sleep(0.4)
         chunk = self._qca_read_chunk(dst, mac, cstart, clen)
-        verified = bool(chunk) and all(
-            chunk[o - cstart] == value for o in QCA_LED_OFFSETS)
+        verified = bool(chunk) and len(chunk) > max(QCA_LED_OFFSETS) - cstart \
+            and all(chunk[o - cstart] == value for o in QCA_LED_OFFSETS)
         _LOGGER.info("QCA LED %s written on %s (all chunks acked%s)",
                      "ON" if on else "OFF", mac,
                      ", read-back verified" if verified

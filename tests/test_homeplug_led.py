@@ -299,6 +299,21 @@ class TestQcaLedPib(TestCase):
         self.assertFalse(ok)
         write.assert_not_called()
 
+    def test_short_read_back_chunk_does_not_raise(self) -> None:
+        """The read-back confirm can return a chunk shorter than requested
+        (pl[27:27+clen] of a short confirm payload). Indexing the LED table
+        into it must not raise — the read-back is informational only."""
+        hp = HomeplugAV("eth0")
+        size = _MODULE.QCA_PIB_SIZE
+        pib = bytearray(size)
+        for o in _MODULE.QCA_LED_OFFSETS:
+            pib[o] = 0x01                     # LED currently OFF
+        with patch.object(hp, "_qca_read_pib", return_value=bytes(pib)), \
+             patch.object(hp, "_qca_write_pib", return_value=True), \
+             patch.object(hp, "_qca_read_chunk", return_value=b"\x00" * 8):
+            ok = hp._set_led_qualcomm("AA:BB:CC:DD:EE:FF", True)
+        self.assertTrue(ok)
+
 
 class TestQosReadback(TestCase):
     """query_device_states should derive the QoS mode from the 0x0069 map."""

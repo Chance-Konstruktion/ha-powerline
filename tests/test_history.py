@@ -1,5 +1,6 @@
 """Unit tests for the topology history (link rates over time)."""
 
+import copy
 from datetime import datetime, timedelta, timezone
 
 from custom_components.powerline.history import TopologyHistory
@@ -130,6 +131,24 @@ def test_persistence_roundtrip():
     assert restored.online_ratio(MAC_A, hours=24, now=NOW) == history.online_ratio(
         MAC_A, hours=24, now=NOW
     )
+
+
+def test_as_dict_snapshot_is_isolated_from_later_records():
+    """as_dict() is handed to a background Store task that serialises it on
+    an executor thread while the next poll keeps mutating the live buckets
+    and online transitions. The snapshot must therefore share no mutable
+    state with the live object."""
+    history = TopologyHistory()
+    _fill(history, hours=2, avg=450)
+
+    snapshot = history.as_dict()
+    reference = copy.deepcopy(snapshot)
+    assert snapshot == reference  # nothing shared yet
+
+    # Simulate the next poll mutating agg sums and online transitions.
+    _fill(history, hours=1, avg=900)
+
+    assert snapshot == reference
 
 
 def test_recurring_low_hours_recalculates_only_once_per_utc_hour(monkeypatch):

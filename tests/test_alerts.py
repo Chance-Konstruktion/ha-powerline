@@ -89,6 +89,28 @@ def test_slow_link_alert_rearms_after_recovery():
     assert alerts.check(_topology(150), history, [], now=NOW)
 
 
+def test_slow_link_alert_rearms_after_edge_disappears():
+    """An adapter going offline removes its edges entirely — the recovery
+    branch never runs, so the suppression state must be dropped on
+    disappearance, else the link never alerts again when it returns."""
+    history = _history_with_baseline(600)
+    alerts = TopologyAlerts()
+    alerts.check(_topology(600), history, [], now=NOW - timedelta(minutes=90))
+    alerts.check(_topology(150), history, [], now=NOW - timedelta(minutes=80))
+    assert alerts.check(_topology(150), history, [], now=NOW - timedelta(minutes=45))
+
+    # The adapter goes offline: its edge vanishes from the topology.
+    gone = {"nodes": [], "edges": [], "analysis": {"new_adapters": []}}
+    assert alerts.check(gone, history, [], now=NOW - timedelta(minutes=40)) == []
+
+    # Back online and still slow: it must alert again …
+    alerts.check(_topology(150), history, [], now=NOW - timedelta(minutes=35))
+    assert alerts.check(_topology(150), history, [], now=NOW)
+
+    # … and the stale "since" timestamp must not count the offline window.
+    assert alerts.check(_topology(150), history, [], now=NOW + timedelta(minutes=5)) == []
+
+
 def test_short_dip_does_not_alert():
     history = _history_with_baseline(600)
     alerts = TopologyAlerts()
