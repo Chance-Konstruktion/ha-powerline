@@ -17,6 +17,8 @@ def test_raw_frame_capture_is_off_until_explicitly_enabled():
 
     assert base.raw_frame_snapshot() == ()
     base._record_raw_frame(frame)
+    # The transport recorder also refuses outbound request MMTYPEs.
+    base._record_raw_frame(_response(bytes.fromhex("02504c420001"), 0x0014))
     assert base.raw_frame_snapshot() == ()
 
     base.set_raw_frame_capture(True)

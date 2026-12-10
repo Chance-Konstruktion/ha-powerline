@@ -8,6 +8,7 @@ from custom_components.powerline import config_flow as cf
 from custom_components.powerline.const import (
     CONF_INTERFACE,
     CONF_POWER_SENSORS,
+    CONF_RAW_FRAMES,
     INTERFACE_AUTO,
     INTERFACE_PROBE,
 )
@@ -169,6 +170,8 @@ def test_options_form_has_optional_power_sensor_selector():
 
     assert result["type"] == "form"
     fields = _felder(result["data_schema"])
+    raw_frames_key = next(k for k in fields if k == CONF_RAW_FRAMES)
+    assert raw_frames_key == CONF_RAW_FRAMES
     key = next(k for k in fields if k == CONF_POWER_SENSORS)
     selector = fields[key]
     assert selector.config.domain == "sensor"

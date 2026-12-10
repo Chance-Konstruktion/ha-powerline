@@ -76,39 +76,42 @@ class _HomeplugBase:
 
     def set_raw_frame_capture(self, enabled: bool) -> None:
         """Enable a bounded in-memory window of received response frames."""
-        self._raw_frame_capture_enabled = bool(enabled)
-        if not self._raw_frame_capture_enabled:
-            self._raw_frame_responses.clear()
+        with self._lock:
+            self._raw_frame_capture_enabled = bool(enabled)
+            if not self._raw_frame_capture_enabled:
+                self._raw_frame_responses.clear()
 
     def raw_frame_snapshot(self) -> tuple[dict[str, Any], ...]:
         """Return a snapshot; callers must redact before exporting."""
-        return tuple(
-            {"adapter_mac": mac, "timestamp": item["timestamp"], "frame": bytes(item["frame"])}
-            for mac, frames in self._raw_frame_responses.items()
-            for item in frames
-        )
+        with self._lock:
+            return tuple(
+                {"adapter_mac": mac, "timestamp": item["timestamp"], "frame": bytes(item["frame"])}
+                for mac, frames in self._raw_frame_responses.items()
+                for item in frames
+            )
 
     def _record_raw_frame(self, frame: bytes) -> None:
         """Retain only discovery/query confirmations, bounded per adapter."""
-        if not self._raw_frame_capture_enabled or len(frame) < ETH_HDR + 3:
-            return
-        mmtype = struct.unpack("<H", frame[ETH_HDR + 1:ETH_HDR + 3])[0]
-        if mmtype not in {
-            0x0015, 0x6046,
-            0xA001, 0xA031, 0xA039, 0xA049, 0xA071, 0xA029,
-            0xA02D, 0xA033, 0xA04D, 0xA05D, 0xA075, 0xA0B1,
-        }:
-            return
-        adapter_mac = mac_to_str(frame[6:12]).upper()
-        if not adapter_mac or adapter_mac == "00:00:00:00:00:00":
-            return
-        if adapter_mac not in self._raw_frame_responses:
-            if len(self._raw_frame_responses) >= 64:
-                self._raw_frame_responses.pop(next(iter(self._raw_frame_responses)), None)
-            self._raw_frame_responses[adapter_mac] = deque(maxlen=32)
-        self._raw_frame_responses[adapter_mac].append(
-            {"timestamp": time.time(), "frame": bytes(frame)}
-        )
+        with self._lock:
+            if not self._raw_frame_capture_enabled or len(frame) < ETH_HDR + 3:
+                return
+            mmtype = struct.unpack("<H", frame[ETH_HDR + 1:ETH_HDR + 3])[0]
+            if mmtype not in {
+                0x0015, 0x6046,
+                0xA001, 0xA031, 0xA039, 0xA049, 0xA071, 0xA029,
+                0xA02D, 0xA033, 0xA04D, 0xA05D, 0xA075, 0xA0B1,
+            }:
+                return
+            adapter_mac = mac_to_str(frame[6:12]).upper()
+            if not adapter_mac or adapter_mac == "00:00:00:00:00:00":
+                return
+            if adapter_mac not in self._raw_frame_responses:
+                if len(self._raw_frame_responses) >= 64:
+                    self._raw_frame_responses.pop(next(iter(self._raw_frame_responses)), None)
+                self._raw_frame_responses[adapter_mac] = deque(maxlen=32)
+            self._raw_frame_responses[adapter_mac].append(
+                {"timestamp": time.time(), "frame": bytes(frame)}
+            )
 
     def _next_seq(self) -> int:
         s = self._seq
