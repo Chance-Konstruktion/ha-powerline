@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import os
+import re
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
+from .const import CONF_RAW_FRAMES, DEFAULT_RAW_FRAMES, DOMAIN
 
 # async_redact_data applies these keys recursively, including inside config
 # entries and raw protocol samples. Topology and poll records are also rebuilt
@@ -56,6 +60,159 @@ TO_REDACT = {
 
 MAX_POLL_HISTORY = 20
 MAX_RATE_SAMPLES = 200
+
+
+
+
+def _collect_raw_frame_secrets(value: Any, key: str = "") -> set[bytes]:
+    """Collect binary/hex network identifiers and keys for dump-local masking."""
+    found: set[bytes] = set()
+    secret_keys = {
+        "nid", "network_id", "network_identifier", "nmk", "dak",
+        "network_key", "networkkey", "network_password", "network_passphrase",
+        "password", "passphrase",
+    }
+    if isinstance(value, dict):
+        for child_key, child in value.items():
+            found.update(_collect_raw_frame_secrets(child, str(child_key).lower()))
+    elif isinstance(value, (list, tuple, set)):
+        for child in value:
+            found.update(_collect_raw_frame_secrets(child, key))
+    elif key in secret_keys:
+        if isinstance(value, bytes) and 7 <= len(value) <= 64:
+            found.add(value)
+        elif isinstance(value, str):
+            text = value.strip().replace(":", "").replace("-", "")
+            if 14 <= len(text) <= 128 and len(text) % 2 == 0 and re.fullmatch(r"[0-9a-fA-F]+", text):
+                try:
+                    found.add(bytes.fromhex(text))
+                except ValueError:
+                    pass
+            elif 8 <= len(value.encode("utf-8")) <= 64:
+                found.add(value.encode("utf-8"))
+    return found
+
+
+def _dump_pseudonym(value: bytes, salt: bytes, domain: bytes) -> bytes:
+    """Create a stable-within-this-export pseudonym of exactly the input length."""
+    output = bytearray()
+    counter = 0
+    while len(output) < len(value):
+        output.extend(
+            hmac.new(
+                salt,
+                b"powerline-diagnostics-rohrahmen-v1\x00"
+                + domain
+                + counter.to_bytes(4, "big")
+                + value,
+                hashlib.sha256,
+            ).digest()
+        )
+        counter += 1
+    return bytes(output[:len(value)])
+
+
+def _safe_raw_frames(
+    hp: Any,
+    ids: dict[str, str],
+    sensitive_sources: list[Any],
+) -> dict[str, Any]:
+    """Export response frames per adapter with MAC/NID/key pseudonyms."""
+    snapshot = getattr(hp, "raw_frame_snapshot", None)
+    if not callable(snapshot):
+        return {"frames_by_adapter": {}, "frame_count": 0, "redactions": []}
+
+    salt = os.urandom(32)
+    secrets: set[bytes] = set()
+    for source in sensitive_sources:
+        secrets.update(_collect_raw_frame_secrets(source))
+    macs = {
+        mac: bytes(int(part, 16) for part in mac.split(":"))
+        for mac in ids
+        if isinstance(mac, str) and len(mac.split(":")) == 6
+    }
+    frames_by_adapter: dict[str, list[dict[str, Any]]] = {}
+    redactions = {"Ethernet and embedded MAC addresses"}
+
+    for item in snapshot():
+        if not isinstance(item, dict):
+            continue
+        frame = item.get("frame")
+        if not isinstance(frame, (bytes, bytearray)) or len(frame) < 17:
+            continue
+        original = bytes(frame)
+        ethertype = int.from_bytes(original[12:14], "big")
+        mmv = original[14]
+        mmtype = int.from_bytes(original[15:17], "little")
+        source_mac = ":".join(f"{part:02X}" for part in original[6:12])
+        adapter_id = ids.get(source_mac, "unknown_adapter")
+        safe = bytearray(original)
+
+        # Replace known adapter MACs wherever they occur, including embedded
+        # CCo/peer addresses inside vendor response payloads.
+        for mac_bytes in macs.values():
+            pseudonym = bytearray(_dump_pseudonym(mac_bytes, salt, b"mac"))
+            pseudonym[0] = (pseudonym[0] & 0xFC) | 0x02
+            safe = bytearray(bytes(safe).replace(mac_bytes, bytes(pseudonym)))
+
+        # Also pseudonymise the Ethernet source/destination even when they are
+        # not part of the current topology (for example the HA host MAC).
+        for offset in (0, 6):
+            mac_bytes = original[offset:offset + 6]
+            if mac_bytes in (bytes(6), b"\xff" * 6) or mac_bytes[0] & 1:
+                continue
+            pseudonym = bytearray(_dump_pseudonym(mac_bytes, salt, b"mac"))
+            pseudonym[0] = (pseudonym[0] & 0xFC) | 0x02
+            safe = bytearray(bytes(safe).replace(mac_bytes, bytes(pseudonym)))
+
+        # Replace identifiers/keys surfaced by the coordinator/config entry.
+        for secret in secrets:
+            if secret and secret in original:
+                safe = bytearray(
+                    bytes(safe).replace(
+                        secret, _dump_pseudonym(secret, salt, b"network-secret")
+                    )
+                )
+                redactions.add("NID/network keys")
+
+        # MEDIAXTREAM NW_INFO carries a seven-byte NID and embedded CCo MAC.
+        if ethertype == 0x8912 and mmv == 2 and mmtype == 0xA029:
+            if len(safe) >= 31:
+                safe[24:31] = _dump_pseudonym(original[24:31], salt, b"nid")
+                redactions.add("Broadcom NID")
+            if len(safe) >= 40:
+                embedded_mac = original[34:40]
+                pseudo = bytearray(_dump_pseudonym(embedded_mac, salt, b"mac"))
+                pseudo[0] = (pseudo[0] & 0xFC) | 0x02
+                safe[34:40] = pseudo
+        # Firmware revisions move QCA network-info fields; mask that payload.
+        elif ethertype == 0x88E1 and mmv == 1 and mmtype == 0xA039:
+            if len(safe) > 22:
+                safe[22:] = _dump_pseudonym(original[22:], salt, b"qca-network-info")
+                redactions.add("QCA network-info payload")
+        # PIB module reads may include NMK/DAK bytes: never export PIB contents.
+        elif ethertype == 0x88E1 and mmv == 0 and mmtype == 0xA0B1:
+            if len(safe) > 24:
+                safe[24:] = _dump_pseudonym(original[24:], salt, b"qca-PIB-data")
+                redactions.add("QCA PIB data/key material")
+
+        frames_by_adapter.setdefault(adapter_id, []).append(
+            {
+                "captured_at": item.get("timestamp"),
+                "ethertype": f"0x{ethertype:04X}",
+                "mmv": mmv,
+                "mmtype": f"0x{mmtype:04X}",
+                "frame_hex": bytes(safe).hex(),
+            }
+        )
+
+    for rows in frames_by_adapter.values():
+        del rows[:-32]
+    return {
+        "frames_by_adapter": frames_by_adapter,
+        "frame_count": sum(len(rows) for rows in frames_by_adapter.values()),
+        "redactions": sorted(redactions),
+    }
 
 
 def _integration_version(hass: HomeAssistant) -> str | None:
@@ -308,7 +465,7 @@ async def async_get_config_entry_diagnostics(
     entry_data = async_redact_data(dict(entry.data), TO_REDACT)
     options = async_redact_data(dict(entry.options), TO_REDACT)
 
-    return {
+    result = {
         "integration": {"domain": DOMAIN, "version": _integration_version(hass)},
         "entry": {
             "version": entry.version,
@@ -337,3 +494,8 @@ async def async_get_config_entry_diagnostics(
             ),
         },
     }
+    if entry.options.get(CONF_RAW_FRAMES, DEFAULT_RAW_FRAMES):
+        result["rohrahmen"] = _safe_raw_frames(
+            hp, ids, [entry.data, entry.options, coordinator_data, devices]
+        )
+    return result
