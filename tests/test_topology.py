@@ -12,7 +12,14 @@ NOW = datetime(2026, 7, 6, 12, 0, tzinfo=timezone.utc)
 
 
 def _dev(mac, tx=0, rx=0, online=True, **extra):
-    return {"mac": mac, "tx_rate": tx, "rx_rate": rx, "_online": online, **extra}
+    return {
+        "mac": mac,
+        "same_network": True,
+        "tx_rate": tx,
+        "rx_rate": rx,
+        "_online": online,
+        **extra,
+    }
 
 
 # ── Nodes ──────────────────────────────────────────────────
