@@ -124,13 +124,16 @@ class _HomeplugBase:
             raise OSError("No Ethernet interface found")
         last_err: Exception | None = None
         for attempt in range(1 + retries):
+            s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW,
+                              socket.htons(ethertype))
             try:
-                s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW,
-                                  socket.htons(ethertype))
                 s.bind((self.interface, ethertype))
                 self._src_mac = get_iface_mac(self.interface)
                 return s
             except OSError as e:
+                # bind/get_iface_mac failed: the socket would otherwise leak
+                # one fd per retry (interface gone, capabilities dropped).
+                s.close()
                 last_err = e
                 if attempt < retries:
                     time.sleep(0.5 * (attempt + 1))
