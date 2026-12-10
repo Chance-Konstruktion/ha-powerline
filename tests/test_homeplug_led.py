@@ -908,3 +908,56 @@ class TestFritzStateQuery(TestCase):
         # better no state than a wrong one (same guard as the write path).
         states = self._query(self._pib(0x42))
         self.assertIsNone(states[self.FRITZ]["led"])
+
+
+class TestQueryStatesPerAdapterErrors(TestCase):
+    """(#23) A send() error for one adapter must not break the whole query.
+
+    control.py already returns per-adapter results despite per-adapter
+    exceptions; query_device_states let the first failing adapter wipe the
+    results for every other one.
+    """
+
+    MAC_A = "B0:19:21:F5:DB:A7"   # Broadcom path (unknown chipset)
+    MAC_B = "B0:19:21:F5:DB:A8"
+
+    def test_mx_send_error_keeps_other_adapters_results(self) -> None:
+        hp = HomeplugAV("eth0")
+        hp._sock_mx = MagicMock()
+
+        def fake_get_param(mac, param_id, timeout=1.5):
+            if mac == self.MAC_A:
+                raise OSError("send: network is down")
+            if param_id == PARAM_LED_OPTIONS:
+                return bytes((0x00, 0x00, 0x00, 0x12))
+            return None
+
+        with patch.object(hp, "_open_mx"), patch.object(hp, "_close"), \
+             patch.object(hp, "_get_param_value", side_effect=fake_get_param):
+            states = hp.query_device_states([self.MAC_A, self.MAC_B])
+
+        self.assertIsNone(states[self.MAC_A]["led"])   # error -> stays None
+        self.assertIs(True, states[self.MAC_B]["led"])  # sibling still read
+
+    def test_qca_pib_error_keeps_other_adapters_results(self) -> None:
+        hp = HomeplugAV("eth0")
+        hp._chipset = "qualcomm"
+        mac_c = "EC:08:6B:54:FE:E3"
+        mac_d = "EC:08:6B:54:FE:E4"
+        hp._chipset_by_mac = {mac_c: "qualcomm", mac_d: "qualcomm"}
+
+        def fake_pib(mac, size=None):
+            if mac == mac_c:
+                raise OSError("send: network is down")
+            pib = bytearray(size)
+            for offset in _MODULE.QCA_LED_OFFSETS:
+                pib[offset] = 0x00        # LED table all zero -> LED on
+            return bytes(pib)
+
+        with patch.object(hp, "_open_hpav"), patch.object(hp, "_close"), \
+             patch.object(hp, "_pib_size", return_value=_MODULE.QCA_PIB_SIZE), \
+             patch.object(hp, "_qca_read_pib", side_effect=fake_pib):
+            states = hp.query_device_states([mac_c, mac_d])
+
+        self.assertIsNone(states[mac_c]["led"])
+        self.assertIs(True, states[mac_d]["led"])
