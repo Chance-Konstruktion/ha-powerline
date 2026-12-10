@@ -241,32 +241,17 @@ def _safe_raw_frames(
                     mask_nid(offset)
                     mask_mac(offset + 10)
                     offset += 17
-                # A029 may append a counted station list. Each full entry is
-                # MAC(6), TEI(1), bridge MAC(6), and optional rate fields.
                 if offset < len(original):
-                    station_count = original[offset]
-                    if station_count and offset + 1 + station_count * 13 <= len(original):
-                        offset += 1
-                        for _ in range(station_count):
-                            if offset + 13 > len(original):
-                                break
-                            mask_mac(offset)
-                            mask_mac(offset + 7)
-                            if offset + 17 <= len(original):
-                                offset += 17
-                            elif offset + 15 <= len(original):
-                                offset += 15
-                            else:
-                                offset += 13
-                    else:
-                        # Without a valid counted station list, firmware
-                        # layouts are ambiguous. Mask the complete tail rather
-                        # than guessing at MAC positions inside unknown fields.
-                        if offset < len(original):
-                            safe[offset:] = _dump_pseudonym(
-                                original[offset:], salt, b"mx-nw-info-tail"
-                            )
-                            redactions.add("MEDIAXTREAM A029 opaque station-list tail")
+                    # A029 may append firmware-specific data after the counted
+                    # network records: station lists whose entry size varies
+                    # between 13, 15, and 17 bytes across firmware, or unknown
+                    # extension fields. Parsing with a guessed entry size has
+                    # already been shown to leave plaintext MAC bytes behind,
+                    # so the complete remainder is treated as opaque.
+                    safe[offset:] = _dump_pseudonym(
+                        original[offset:], salt, b"mx-nw-info-tail"
+                    )
+                    redactions.add("MEDIAXTREAM A029 opaque station-list tail")
                 redactions.add("Broadcom NID")
                 redactions.add("MEDIAXTREAM A029 network NIDs and station MACs")
 
