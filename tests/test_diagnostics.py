@@ -280,7 +280,7 @@ def test_raw_frame_types_mask_foreign_addresses_and_network_ids():
     source = bytes.fromhex("02504c420001")
     foreign_mac = bytes.fromhex("deadc0ffee01")
     foreign_nid = bytes.fromhex("11223344556677")
-    destination = bytes.fromhex("02504c4200fe")
+    destination = foreign_mac
 
     def hpav(mmtype: int, payload: bytes, oui: bytes = b"") -> bytes:
         return (
