@@ -1,6 +1,6 @@
-"""AVM FRITZ!Powerline (QCA7420 'Custom' firmware) support.
+"""AVM detection and 510E support. The QCA7500 path lives in fritz1220.py.
 
-FRITZ!Powerline adapters use a Qualcomm QCA7420 chip, but ship AVM's own
+FRITZ!Powerline 510E adapters use a Qualcomm QCA7420 chip, but ship AVM's own
 "Custom" firmware. Two things differ from the generic open-plc-utils / QCA
 reference firmware:
 
@@ -26,6 +26,8 @@ app toggling the 510E LED — flipping ``FRITZ_LED_OFFSETS`` via
 reproduces the app's two PIB images exactly, and the universal open checksum
 matches what the app sends.
 """
+from . import fritz1220
+from .avm_info import AVM_1220E_PREFIX, uses_1220e_checks
 from .const import _LOGGER
 from .parsers import qca_pib_set_byte
 
@@ -48,6 +50,7 @@ FRITZ_LED_OFF = 0x01
 # the firmware-string detection below.
 AVM_OUIS = frozenset({
     "5C:49:79",  # AVM GmbH (FRITZ!Powerline 510E, ...)
+    AVM_1220E_PREFIX,
     "9C:C7:A6",  # AVM GmbH
     "38:10:D5",  # AVM GmbH
     "C0:25:06",  # AVM GmbH
@@ -126,6 +129,9 @@ class FritzMixin:
         it (close status all-zero) but can take a moment, so the close is
         retried.
         """
+        if uses_1220e_checks(mac):
+            return fritz1220.set_led(self, mac, on)
+
         pib = self._qca_read_pib(mac, size=AVM_PIB_SIZE)
         if not pib or len(pib) != AVM_PIB_SIZE:
             _LOGGER.debug("FRITZ LED: could not read %d-byte PIB from %s "

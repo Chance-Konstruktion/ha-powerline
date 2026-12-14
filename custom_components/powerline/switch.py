@@ -60,8 +60,8 @@ class LedSwitch(CoordinatorEntity[TpLinkPowerlineCoordinator], SwitchEntity):
         return super().available and self.coordinator.adapter_online(self._mac)
 
     @property
-    def is_on(self) -> bool:
-        return self.coordinator.led_states.get(self._mac, True)
+    def is_on(self) -> bool | None:
+        return self.coordinator.led_states.get(self._mac)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         ok = await self.coordinator.async_set_led(self._mac, True)

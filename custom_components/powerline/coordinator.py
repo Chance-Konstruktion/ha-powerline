@@ -29,6 +29,7 @@ from .const import (
     normalize_mac,
 )
 from .history import TopologyHistory
+from .homeplug.avm_info import uses_1220e_checks
 from .membership import MEMBER, device_membership
 from .topology import TopologyManager
 
@@ -63,6 +64,11 @@ POLL_FAILS_BEFORE_UPDATEFAILED = 2
 # rate (120 s) against the old 300 s delay the write time ran away forever
 # and the store only ever wrote at HA shutdown (#11).
 HISTORY_SAVE_INTERVAL = 300
+
+
+def _default_led_state(mac: str) -> bool | None:
+    """An unverified 1220E layout must leave the LED state unknown."""
+    return None if uses_1220e_checks(mac) else True
 
 
 class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -112,7 +118,7 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # for. forget_device() clears a MAC from all of them so a rediscovered
         # adapter gets fresh entities instead of being silently skipped.
         self._tracked_mac_sets: list[set[str]] = []
-        self.led_states: dict[str, bool] = {}
+        self.led_states: dict[str, bool | None] = {}
         self.power_saving_states: dict[str, bool] = {}
         self.qos_states: dict[str, str] = {}
         self.topology = TopologyManager()
@@ -285,7 +291,7 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
                 current = self.devices[mac]
                 if device_membership(current) == MEMBER:
-                    self.led_states.setdefault(mac, True)
+                    self.led_states.setdefault(mac, _default_led_state(mac))
                     self.power_saving_states.setdefault(mac, False)
                     self.qos_states.setdefault(mac, "internet")
                     if mac not in self._entity_macs:
@@ -321,7 +327,7 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             _LOGGER.info("Initial LED state for %s: %s",
                                          mac, "ON" if state["led"] else "OFF")
                         else:
-                            self.led_states.setdefault(mac, True)
+                            self.led_states.setdefault(mac, _default_led_state(mac))
                         if state.get("qos") is not None:
                             self.qos_states[mac] = state["qos"]
                             _LOGGER.info("Initial QoS state for %s: %s",
@@ -339,7 +345,7 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     state_query_error = type(err).__name__
                     _LOGGER.debug("State query failed, using defaults", exc_info=True)
                     for mac in pending:
-                        self.led_states.setdefault(mac, True)
+                        self.led_states.setdefault(mac, _default_led_state(mac))
                         self.power_saving_states.setdefault(mac, False)
                         self.qos_states.setdefault(mac, "internet")
                     # Keep pending: the next poll retries (#9 M2).
@@ -349,7 +355,7 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for mac, device in self.devices.items():
                 if device_membership(device) != MEMBER:
                     continue
-                self.led_states.setdefault(mac, True)
+                self.led_states.setdefault(mac, _default_led_state(mac))
                 self.power_saving_states.setdefault(mac, False)
                 self.qos_states.setdefault(mac, "internet")
 
@@ -872,9 +878,8 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         chipset path. A QCA (AV500) adapter can *apply* the write but drop the
         close confirmation, so ``async_set_led`` may report False even though the
         LED physically changed (Broadcom/AV1000 acks reliably, hence it was fine).
-        Because this is a deliberate "set them all" action — like tpPLC's button —
-        we reflect the requested state for every adapter and log how many
-        explicitly confirmed. The real state is re-read on the next restart.
+        Keep the legacy optimistic state for these devices. A 1220E check
+        can refuse the write entirely, so never assume that it succeeded.
         """
         macs = [
             mac
@@ -886,9 +891,13 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             "on" if on else "off")
             return False
         confirmed = 0
+        failed_check = False
         for mac in macs:
             if await self.async_set_led(mac, on):
                 confirmed += 1
+            elif uses_1220e_checks(mac):
+                failed_check = True
+                continue
             # async_set_led already set led_states on a confirmed write; mirror
             # the requested state for the rest too (apply-but-no-ack is common
             # on QCA), so the dashboard matches the physical LEDs.
@@ -896,7 +905,7 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _LOGGER.info("All LEDs %s: %d/%d adapters confirmed the write",
                      "on" if on else "off", confirmed, len(macs))
         self.async_update_listeners()
-        return True
+        return not failed_check
 
     async def async_set_power_saving(self, mac: str, on: bool) -> bool:
         """Set power saving mode on a specific adapter (by MAC)."""
