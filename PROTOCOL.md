@@ -608,7 +608,13 @@ LED on     16 chunks    22,344 bytes matched    close acknowledged    readback o
 Relative to the read preceding each write, only LED bytes `0x2567`, `0x2597`,
 `0x259F`, `0x25A7`, `0x25AF`, `0x25B7`, `0x25BF` (0 on, 1 off) and checksum
 bytes `0x0377` and `0x03BF` changed. Other fields varied between reads, so
-always edit a fresh image. Live HA LED writes remain unverified.
+always edit a fresh image.
+
+Live verification on one remote 1220E (firmware `3.1.0.0-39`): the individual
+Home Assistant LED switch disabled and then re-enabled the LEDs. After each
+change the user refreshed the FRITZ!Powerline app and confirmed the matching
+setting. The local switch remained on in HA. The network-wide controls and
+local adapter writes were not tested.
 
 ### Restart (implemented)
 

@@ -133,7 +133,7 @@ Settings → Devices & Services → Add Integration → "Powerline"
 | Qualcomm **QCA7420** (AV500-class) | ✅ **verified** | ✅ **verified** *(via PIB)* | ✅ **verified** *(via PIB)* |
 | Netgear **Powerline AV500** / XAV5602 — Qualcomm QCA7420 | ✅ **verified** | ✅ **verified** | ✅ **verified** *(via PIB)* |
 | **FRITZ!Powerline 510E** — AVM QCA7420 | ⚠️ *(not hardware-verified)* | ⚠️ *(capture-based)* | — *(not on device)* |
-| **FRITZ!Powerline 1220E** — AVM QCA7500 | ✅ **verified on two units** | ⚠️ *(capture replay only)* | — *(controls omitted)* |
+| **FRITZ!Powerline 1220E** — AVM QCA7500 | ✅ **verified on two units** | ✅ **verified on one remote unit** | — *(controls omitted)* |
 | TP-Link **AV1300** / TL-PA8010P v4 — no web UI | ✅ **verified** | ✅ **verified** | ✅ **verified** |
 | TP-Link **AV1300** / TL-WPA8631P v3+v4 — has web UI | ✅ **verified** | ⛔ *(HTTP only)* | ✅ QoS · — *(no PS setting)* |
 | Zyxel **PLA5456** | ⚠️ *(discovery reported; rates unverified)* | ❔ *(not yet reported)* | ❔ *(not yet reported)* |
@@ -167,8 +167,9 @@ Settings → Devices & Services → Add Integration → "Powerline"
 > **LED control** — The 510E and 1220E use different configuration layouts.
 > On the 1220E, the integration checks a fresh copy of the adapter's own
 > configuration before each change. The supported layout matches captures
-> from the remote unit above. Both LED directions passed offline replay.
-> Live writes from Home Assistant remain untested. If the checks fail, the
+> from the remote unit above. Home Assistant turned its LEDs off and back
+> on. The AVM app independently confirmed both settings. The local unit and
+> All LEDs buttons were not exercised. If the layout checks fail, the
 > integration skips the write, including for the All LEDs buttons.
 >
 > AVM adapters get a soft **Restart** button (`VS_RS_DEV`). The integration
