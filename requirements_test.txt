@@ -1,0 +1,9 @@
+# Pakete fuer den pytest-Lauf (tests/). Die CI-Vorlage installiert sie,
+# wenn es diese Datei gibt. cryptography fuer das verschluesselte
+# Webinterface (#125) -- Home Assistant bringt es im Betrieb selbst mit.
+pytest
+pytest-asyncio
+voluptuous
+pyyaml
+jsonschema
+cryptography
