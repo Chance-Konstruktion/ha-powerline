@@ -2,6 +2,7 @@
 import struct
 import time
 
+from .avm_info import identify, uses_1220e_checks
 from .const import (
     BROADCAST_MAC,
     CC_DISCOVER_LIST_CNF,
@@ -689,6 +690,12 @@ class DiscoveryMixin:
             # Firmware/model rarely change and the queries are slow (and time
             # out on adapters that don't answer). Try each adapter only once
             # per session instead of every poll.
+            dev = devices[mac]
+            if uses_1220e_checks(mac) and self._mac_chipset(mac) != "broadcom":
+                if (dev.get("_local_responder") or dev.get("same_network") is True
+                        or (dev.get("tx_rate") or 0) > 0 or (dev.get("rx_rate") or 0) > 0):
+                    identify(self, mac, dev, deadline)
+                continue
             if mac in self._info_attempted and devices[mac].get("firmware_ver"):
                 continue
             if not self._budget_left(deadline):

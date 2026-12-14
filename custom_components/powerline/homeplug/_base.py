@@ -42,6 +42,7 @@ class _HomeplugBase:
         self._fw_hint: dict[str, str] = {}
         # MACs whose firmware/model we already tried — avoids re-querying
         # (and timing out on) device info every single poll.
+        self._avm_info: dict[str, dict[str, str]] = {}
         self._info_attempted: set[str] = set()
         # MACs whose network role (CCo MAC) we already queried this session,
         # and the CCo MAC each adapter reported.
