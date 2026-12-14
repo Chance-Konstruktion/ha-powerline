@@ -132,7 +132,8 @@ Settings → Devices & Services → Add Integration → "Powerline"
 | Other **Broadcom** (MEDIAXTREAM) adapters | ⚠️ *(not hardware-verified)* | ⚠️ *(expected)* | ⚠️ *(expected)* |
 | Qualcomm **QCA7420** (AV500-class) | ✅ **verified** | ✅ **verified** *(via PIB)* | ✅ **verified** *(via PIB)* |
 | Netgear **Powerline AV500** / XAV5602 — Qualcomm QCA7420 | ✅ **verified** | ✅ **verified** | ✅ **verified** *(via PIB)* |
-| **FRITZ!Powerline** (AVM QCA7420, e.g. 510E) | ⚠️ *(not hardware-verified)* | ⚠️ *(capture-based)* | — *(not on device)* |
+| **FRITZ!Powerline 510E** — AVM QCA7420 | ⚠️ *(not hardware-verified)* | ⚠️ *(capture-based)* | — *(not on device)* |
+| **FRITZ!Powerline 1220E** — AVM QCA7500 | ✅ **verified on two units** | ✅ **verified on one remote unit** | — *(controls omitted)* |
 | TP-Link **AV1300** / TL-PA8010P v4 — no web UI | ✅ **verified** | ✅ **verified** | ✅ **verified** |
 | TP-Link **AV1300** / TL-WPA8631P v3+v4 — has web UI | ✅ **verified** | ⛔ *(HTTP only)* | ✅ QoS · — *(no PS setting)* |
 | Zyxel **PLA5456** | ⚠️ *(discovery reported; rates unverified)* | ❔ *(not yet reported)* | ❔ *(not yet reported)* |
@@ -155,16 +156,25 @@ Settings → Devices & Services → Add Integration → "Powerline"
 > Discovery is user-reported; link rates, the chipset path, LED, power saving
 > and QoS have not been verified on that hardware.
 
-> 🟦 **FRITZ!Powerline (AVM):** these adapters use a QCA7420 chip but ship AVM's
-> own "Custom" firmware, so they get a **dedicated module** (`homeplug/fritz.py`).
-> Discovery, online status and PHY rates work like any QCA adapter. **LED on/off**
-> is implemented via AVM's larger PIB (9796 B) and AVM-specific LED offsets — it
-> was reconstructed **byte-for-byte from a capture of the FRITZ!Powerline app**
-> (the generic QCA path failed only because of the wrong PIB size/offsets).
-> **QoS and power saving are not offered** because the device itself has no such
-> setting (the FRITZ!Powerline app only exposes LED, restart and reset). A
-> **Restart** button is provided (soft reboot via `VS_RS_DEV`); factory reset is
-> not implemented yet. See [`PROTOCOL.md` §9b](PROTOCOL.md).
+> **FRITZ!Powerline 1220E** — Two units running firmware `3.1.0.0-39` (as
+> reported by the AVM app) showed online status, TX/RX rates and individual
+> **Restart** buttons. Home Assistant identified the model and base firmware
+> `3.1.0.0` on both units. The version reply omits AVM's `-39` suffix.
+> The remote unit acknowledged a soft restart. A repeat
+> test briefly interrupted connectivity, then the link recovered. The local
+> unit was not restarted.
+>
+> **LED control** — The 510E and 1220E use different configuration layouts.
+> On the 1220E, the integration checks a fresh copy of the adapter's own
+> configuration before each change. The supported layout matches captures
+> from the remote unit above. Home Assistant turned its LEDs off and back
+> on. The AVM app independently confirmed both settings. The local unit and
+> All LEDs buttons were not exercised. If the layout checks fail, the
+> integration skips the write, including for the All LEDs buttons.
+>
+> AVM adapters get a soft **Restart** button (`VS_RS_DEV`). The integration
+> omits QoS and power saving for AVM and does not implement factory reset.
+> See [`PROTOCOL.md` §9b](PROTOCOL.md).
 
 > 🟡 **TP-Link AV1300:** discovery, rates and **QoS** work on all models;
 > **LED** and **power saving** work on the TL-PA8010P. Reverse-engineered from
@@ -245,8 +255,9 @@ Settings → Devices & Services → Add Integration → "Powerline"
 
 LED / Power Saving / QoS are enabled by default — disable them per entity if you
 don't need them. They work on both Broadcom and Qualcomm (AV500) adapters. On
-**FRITZ!Powerline (AVM)** only the **LED** switch is created — those devices
-have no QoS or power-saving setting, so those entities are deliberately omitted.
+**FRITZ!Powerline (AVM)** the integration omits QoS and power saving.
+The LED switch is visible even on the 1220E. See the
+[hardware table](#-supported-hardware) before using any LED controls.
 </details>
 
 <details>
@@ -504,9 +515,8 @@ These work on both **Broadcom** (MEDIAXTREAM) and **Qualcomm** (QCA, via the PIB
 adapters — verified on AV1000 and AV500. If a toggle has no effect: make sure the
 adapter is **online** (an offline adapter shows its controls as *unavailable*),
 and note that other/older chipsets or firmware may not expose these controls.
-On **FRITZ!Powerline (AVM)** only **LED** is available (the device has no QoS or
-power-saving setting); a **Restart** button is provided, factory reset is not
-implemented yet.
+On **FRITZ!Powerline (AVM)** the integration offers **Restart** and omits
+QoS and power saving. A 1220E with an unrecognized configuration can show an unknown LED state.
 See the [feature matrix](#-supported-hardware).
 </details>
 

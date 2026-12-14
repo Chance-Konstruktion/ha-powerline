@@ -28,6 +28,7 @@ OUI_VENDORS = {
     "B0:19:21": "TP-Link",
     # AVM FRITZ!Powerline (same list as homeplug/fritz.py)
     "5C:49:79": "AVM",
+    "F0:B0:14": "AVM",
     "9C:C7:A6": "AVM",
     "38:10:D5": "AVM",
     "C0:25:06": "AVM",

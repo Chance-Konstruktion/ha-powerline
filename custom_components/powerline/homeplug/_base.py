@@ -42,6 +42,7 @@ class _HomeplugBase:
         self._fw_hint: dict[str, str] = {}
         # MACs whose firmware/model we already tried — avoids re-querying
         # (and timing out on) device info every single poll.
+        self._avm_info: dict[str, dict[str, str]] = {}
         self._info_attempted: set[str] = set()
         # MACs whose network role (CCo MAC) we already queried this session,
         # and the CCo MAC each adapter reported.
@@ -167,6 +168,7 @@ class _HomeplugBase:
                    timeout: float = 3.0,
                    expected_src: str | None = None,
                    stop_on: frozenset[int] | None = None,
+                   *, record: bool = True,
                    ) -> list[tuple[int, str, bytes]]:
         """Send frame, collect responses until timeout.
 
@@ -196,7 +198,8 @@ class _HomeplugBase:
                 src = mac_to_str(data[6:12])
                 if expect is not None and src.upper() != expect:
                     continue
-                self._record_raw_frame(data)
+                if record:  # Keep private PIB transactions out of raw diagnostics.
+                    self._record_raw_frame(data)
                 results.append((mmtype, src, data))
                 if stop_on is not None and mmtype in stop_on:
                     break

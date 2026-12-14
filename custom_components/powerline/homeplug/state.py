@@ -1,7 +1,9 @@
 """Read LED / QoS / power-saving state from adapters."""
 import struct
 
+from . import fritz1220
 from .av1300 import AV1300_PIB_SIZE
+from .avm_info import uses_1220e_checks
 from .const import (
     ETH_HDR,
     MX_GET_PARAM_CNF,
@@ -46,8 +48,14 @@ class StateMixin:
         # identified during discovery (they answer VS_NW_INFO) and read from the
         # PIB; Broadcom and not-yet-identified ("unknown") adapters use the
         # MEDIAXTREAM Get Parameter path.
-        qca_macs = [m for m in macs if self._mac_chipset(m) == "qualcomm"]
-        mx_macs = [m for m in macs if self._mac_chipset(m) != "qualcomm"]
+        qca_macs = [
+            m for m in macs
+            if self._mac_chipset(m) == "qualcomm" or uses_1220e_checks(m)
+        ]
+        mx_macs = [
+            m for m in macs
+            if self._mac_chipset(m) != "qualcomm" and not uses_1220e_checks(m)
+        ]
 
         # Qualcomm (QCA / AV500): read the real state straight from the PIB.
         if qca_macs:
@@ -63,6 +71,9 @@ class StateMixin:
                     # wipe the results for the rest of the network — same
                     # per-adapter guard as the control path in control.py.
                     try:
+                        if uses_1220e_checks(mac):
+                            states[mac]["led"] = fritz1220.read_led(self, mac)
+                            continue
                         size = self._pib_size(mac)
                         pib = self._qca_read_pib(mac, size=size)
                         if not pib or len(pib) != size:

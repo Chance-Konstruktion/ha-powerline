@@ -132,3 +132,15 @@ class TestCoordinatorAllLeds(IsolatedAsyncioTestCase):
         self.assertEqual({"AA:BB:CC:DD:EE:01": False, "AA:BB:CC:DD:EE:02": False},
                          fake.led_states)
         fake.async_update_listeners.assert_called_once()
+
+    async def test_unconfirmed_1220e_is_not_marked_successful(self):
+        avm, other = "F0:B0:14:00:00:01", "EC:08:6B:00:00:02"
+        fake = types.SimpleNamespace(
+            devices={mac: {"same_network": True} for mac in (avm, other)},
+            led_states={avm: True, other: True},
+            async_set_led=AsyncMock(side_effect=[False, True]),
+            async_update_listeners=MagicMock(),
+        )
+        self.assertFalse(await TpLinkPowerlineCoordinator.async_set_all_leds(fake, False))
+        self.assertEqual(fake.led_states, {avm: True, other: False})
+        self.assertEqual(fake.async_set_led.await_count, 2)

@@ -510,9 +510,9 @@ QCA control path can be added here — same as `_set_led_broadcom` / `_set_qos_b
 
 ---
 
-## 9b · FRITZ!Powerline (AVM QCA7420 "Custom" firmware)
+## 9b · FRITZ!Powerline (AVM Qualcomm adapters)
 
-AVM's FRITZ!Powerline adapters (e.g. **510E**, firmware `1.5.0.2-24`) use a
+The FRITZ!Powerline **510E** (firmware `1.5.0.2-24`) uses a
 Qualcomm **QCA7420** chip, so discovery, online status and PHY rates work via the
 QCA read MMEs in §9. **LED control works** via the same PIB read-modify-write as
 §9 — but it needs two AVM-specific adjustments, handled in `homeplug/fritz.py`.
@@ -556,6 +556,65 @@ all-zero). `_qca_write_pib(..., close_retries=8)` mirrors this.
 
 **Detection** (`fritz.py`): AVM OUI (`5C:49:79`, …) or an `AVM`/`FRITZ` marker in
 the firmware/HFID string.
+
+### FRITZ!Powerline 1220E identification (QCA7500)
+
+Two 1220E adapters with prefix `F0:B0:14` returned the same discovery
+results. This sanitized excerpt comes from the test build's status attributes.
+
+```text
+version_mmv1: silent
+version_mmv0: identified
+software: MAC-QCA7500-3.1.0.0-00-20260916-CS
+manufacturer: identified
+model: FRITZ!Powerline 1220E
+```
+
+For members with this prefix, discovery first tries the usual MMV 1
+`VS_SW_VER` request. If that yields no version, it tries MMV 0
+(`0xA000` / `0xA001`) without fragmentation fields. A separate MMV 0
+`VS_MFG_STRING` query (`0xA054` / `0xA055`) provides the product label.
+The prefix selects the queries. Only an explicit label identifies the model.
+
+The AVM utility reported `3.1.0.0-39`. The software string confirms the base
+version `3.1.0.0` only. Discovery leaves the AVM release suffix unresolved.
+The tests use synthetic Ethernet frames with the observed display values.
+
+### FRITZ!Powerline 1220E LED control (QCA7500)
+
+The Windows AVM app (01.08.04) wrote a 22,344-byte configuration on a
+1220E running 3.1.0.0-39. This matches the length of the TP-Link AV1300
+configuration, but only six LED positions overlap. The 510E uses 9,796 bytes.
+
+The prefix `F0:B0:14` selects a strict read path. The current PIB must match
+the target MAC, both 1220E labels, the captured `PIB-QCA7500-3.1.0.0000-`
+marker and both sections' boundaries and checksums. Mixed or unexpected LED
+values leave the state unknown and prevent writing. The adapter's own
+configuration carries these identifiers even when discovery metadata is empty.
+
+The app used MMV 0 module operations with a four-byte session ID. It requested
+1,400 bytes per read, receiving 1,344 bytes in the last reply. The writer
+checks the target, operation, status, session and chunk echoes. Only an
+unanswered close is repeated. The integration excludes these exchanges from
+raw frame diagnostics because PIBs contain private configuration.
+
+Sanitized offline replay, one remote adapter, both directions
+
+```text
+LED off    16 chunks    22,344 bytes matched    close acknowledged    readback off
+LED on     16 chunks    22,344 bytes matched    close acknowledged    readback on
+```
+
+Relative to the read preceding each write, only LED bytes `0x2567`, `0x2597`,
+`0x259F`, `0x25A7`, `0x25AF`, `0x25B7`, `0x25BF` (0 on, 1 off) and checksum
+bytes `0x0377` and `0x03BF` changed. Other fields varied between reads, so
+always edit a fresh image.
+
+Live verification on one remote 1220E (firmware `3.1.0.0-39`): the individual
+Home Assistant LED switch disabled and then re-enabled the LEDs. After each
+change the user refreshed the FRITZ!Powerline app and confirmed the matching
+setting. The local switch remained on in HA. The network-wide controls and
+local adapter writes were not tested.
 
 ### Restart (implemented)
 
