@@ -49,3 +49,21 @@ default:
 pytest:
   tags:
     - powerline-lan
+
+# ha-powerline#28 (Chris 16.12.2026): Ohne echte Powerline testen wir
+# gegen die emulierten Adapter aus co-work/powerline-lab. Der Job stoesst
+# dort die Emulator-Jobs fuer GENAU diesen Stand an (Szenarien heim,
+# gemischt, nachbar, wackler; gegen-lab; protocol-replay) und wartet auf
+# ihr Ergebnis: Rot im Emulator macht diese Pipeline rot.
+emulator-szenarien:
+  stage: test
+  variables:
+    HA_POWERLINE_REF: $CI_COMMIT_SHA
+    HA_POWERLINE_TRIGGER: "1"
+  trigger:
+    project: co-work/powerline-lab
+    branch: main
+    strategy: depend
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
