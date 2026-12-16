@@ -23,9 +23,16 @@ include:
 # LXC Docker Runner (CT 1787 auf pve), Host-Netz + NET_RAW, eth0 im LAN
 # mit den Powerline-Adaptern. Ohne Tag landete der Job auf Chris-PC WSL2
 # (NAT, kein Schicht-2-Zugang) und fand 0 Adapter.
+# Chris 16.12.2026: Die Powerline ist abgeschaltet (der Ryzen haengt
+# direkt am Kabel). Ohne Adapter findet der Job 0 Geraete und wird rot.
+# Bis Chris die Adapter wieder anschliesst, laeuft er nur auf Anforderung:
+# Pipeline mit der Variablen POWERLINE_HW=1 starten. Zum Wiedereinschalten
+# diese rules-Zeilen entfernen.
 pytest-hardware:
   tags:
     - powerline-lan
+  rules:
+    - if: '$POWERLINE_HW == "1"'
 
 # Chris 08.12.2026: powerline muss ohne seinen PC laufen. Ohne Tag
 # griffen sich die Chris-PC-WSL2-Runner (run_untagged) alle Jobs. Jetzt
