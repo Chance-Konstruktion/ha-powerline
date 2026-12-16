@@ -136,7 +136,7 @@ Settings → Devices & Services → Add Integration → "Powerline"
 | **FRITZ!Powerline 1220E** — AVM QCA7500 | ✅ **verified on two units** | ✅ **verified on one remote unit** | — *(controls omitted)* |
 | TP-Link **AV1300** / TL-PA8010P v4 — no web UI | ✅ **verified** | ✅ **verified** | ✅ **verified** |
 | TP-Link **AV1300** / TL-WPA8631P v3+v4 — has web UI | ✅ **verified** | ⛔ *(HTTP only)* | ✅ QoS · — *(no PS setting)* |
-| Zyxel **PLA5456** | ⚠️ *(discovery reported; rates unverified)* | ❔ *(not yet reported)* | ❔ *(not yet reported)* |
+| Zyxel **PLA5456** — Broadcom *(reported)* | ✅ *(user-confirmed: discovery, TX/RX)* | ✅ *(user-confirmed)* | ❔ *(not yet confirmed)* |
 | devolo dLAN · misc HomePlug AV/AV2 | ⚠️ *(not hardware-verified)* | ⚠️ *(chipset-dependent)* | ⚠️ *(chipset-dependent)* |
 
 > ✅ = tested and confirmed on the specific hardware listed. ⚠️ = not yet
@@ -151,10 +151,10 @@ Settings → Devices & Services → Add Integration → "Powerline"
 > setting lives in the adapter's PIB regardless and is set/read there directly,
 > the same way as on any other QCA7420 adapter.
 
-> 🟨 **Zyxel PLA5456:** a user found all four of their adapters with this
-> integration ([#109](https://github.com/Chance-Konstruktion/ha-powerline/issues/109)).
-> Discovery is user-reported; link rates, the chipset path, LED, power saving
-> and QoS have not been verified on that hardware.
+> 🟨 **Zyxel PLA5456 (Broadcom, user-reported):** four adapters discovered;
+> TX/RX rates and LED on/off confirmed by the reporter. No further status
+> dropouts were reported after fix `261007`. Power saving and QoS remain
+> unverified. See [GitHub #109](https://github.com/Chance-Konstruktion/ha-powerline/issues/109).
 
 > **FRITZ!Powerline 1220E** — Two units running firmware `3.1.0.0-39` (as
 > reported by the AVM app) showed online status, TX/RX rates and individual
