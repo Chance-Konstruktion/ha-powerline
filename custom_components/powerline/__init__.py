@@ -11,6 +11,7 @@ Requires: CAP_NET_RAW capability or running HA as root.
 """
 
 import logging
+import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -71,6 +72,14 @@ _DATA_SPATIAL = f"{DOMAIN}_spatial"
 
 # Guard for the floor-plan data URL so a stray upload can't bloat .storage.
 MAX_BACKGROUND_BYTES = 4 * 1024 * 1024
+
+# The floor plan is rendered into the card's SVG markup, so only base64 raster
+# image data URLs (what the card's uploader produces) may be stored. Anything
+# else - quotes, javascript: or remote URLs - is rejected. The card applies the
+# same rule when rendering, which also covers values stored before this check.
+BACKGROUND_DATA_URL_RE = re.compile(
+    r"data:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}"
+)
 
 
 def _persist_discovered_devices(
@@ -461,6 +470,15 @@ def _websocket_set_layout(hass: HomeAssistant, connection, msg: dict) -> None:
     if isinstance(background, str) and len(background.encode("utf-8")) > MAX_BACKGROUND_BYTES:
         connection.send_error(
             msg["id"], "invalid_format", "Background image too large"
+        )
+        return
+    if background and not (
+        isinstance(background, str) and BACKGROUND_DATA_URL_RE.fullmatch(background)
+    ):
+        connection.send_error(
+            msg["id"],
+            "invalid_format",
+            "Background must be a base64 PNG, JPEG, GIF or WebP data URL",
         )
         return
 
