@@ -4,6 +4,33 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 
 ## [Unreleased]
 
+## [261217] - 2026-12-17
+
+### Added
+- **Nachbarnetze werden erkannt** ([#124](https://github.com/Chance-Konstruktion/ha-powerline/issues/124)).
+  Stationen aus fremden HomePlug-Netzen in Reichweite gelten nicht mehr als eigene
+  Adapter: Sie zählen nicht zu „Adapter online“, bekommen keine Schalter und keine
+  Zustandswarnungen und erscheinen in der Topologie mit gestricheltem Ring, eigener
+  Legende und ihrer Mitgliedschaft in den Details. Eine Option blendet sie ganz aus.
+  Die gespeicherte Mitgliedschaft folgt jetzt der aktuellen Erkennung.
+- **Neustart über die Weboberfläche auch mit verschlüsselter Anmeldung**
+  ([#125](https://github.com/Chance-Konstruktion/ha-powerline/issues/125)).
+  Bestätigt auf TL-WPA8631P v3.0 und v4.0 (EU). Die Weboberfläche dieser Adapter
+  erlaubt nur eine Sitzung gleichzeitig: Ist sie im Browser offen, lehnt der Adapter
+  die Anmeldung aus Home Assistant ab. Die Anmeldung des TL-WPA4220 wird weiter
+  zuerst versucht.
+- **FRITZ!Powerline 1220E**: Modell und Basis-Firmware werden erkannt, die LED lässt
+  sich schalten (Dank an @bdcoyle, [#127](https://github.com/Chance-Konstruktion/ha-powerline/issues/127)).
+  Adapter mit dem Herstellerpräfix F0:B0:14 werden erkannt.
+- **Diagnose**: optionale Aufzeichnung der Rohantworten, mit maskierten privaten Feldern.
+
+### Fixed
+- Fällt ein Adapter bei der Abfrage aus, liefern die übrigen weiter ihre Werte.
+- Netzwerk-Sockets werden auch bei Fehlern sauber geschlossen.
+- Fehler bei der Suche im Einrichtungsdialog bekommen eine eigene Meldung.
+- Warnungen für langsame Verbindungen werden nach dem Wegfall einer Verbindung neu scharf.
+- Die Option für Rohdaten wirkt sofort, ohne Neustart.
+
 ### Security
 - **Grundriss-Hintergrund kann kein Skript mehr einschleusen.** Der Websocket-Befehl
   `powerline/topology/layout/set` speicherte jeden beliebigen Text als Hintergrund,
