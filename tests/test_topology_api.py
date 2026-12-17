@@ -261,6 +261,35 @@ class TestLayoutApi(TestCase):
             hass.data[integration._DATA_LAYOUT]["entry-1"]["background"], "data:keepme"
         )
 
+    def test_set_accepts_image_data_url(self):
+        hass = self._hass_with_layout()
+        connection = _Connection()
+        url = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ=="
+
+        integration._websocket_set_layout(hass, connection, {"id": 8, "background": url})
+
+        self.assertEqual(connection.errors, [])
+        self.assertEqual(hass.data[integration._DATA_LAYOUT]["entry-1"]["background"], url)
+
+    def test_set_rejects_background_that_is_not_an_image_data_url(self):
+        for bad in (
+            '" onload="alert(1)',
+            "javascript:alert(1)",
+            "https://example.com/plan.png",
+            "data:text/html;base64,PHNjcmlwdD4=",
+            "data:image/svg+xml;base64,PHN2Zz4=",
+            'data:image/jpeg;base64,/9j/" onload="alert(1)',
+        ):
+            with self.subTest(background=bad):
+                hass = self._hass_with_layout()
+                connection = _Connection()
+
+                integration._websocket_set_layout(hass, connection, {"id": 9, "background": bad})
+
+                self.assertEqual(connection.results, [])
+                self.assertEqual(connection.errors[0][1], "invalid_format")
+                self.assertNotIn("entry-1", hass.data[integration._DATA_LAYOUT])
+
     def test_set_clears_background(self):
         stored = {"entry-1": {"positions": {}, "background": "data:old"}}
         hass = self._hass_with_layout(stored)

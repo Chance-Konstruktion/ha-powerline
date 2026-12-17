@@ -4,6 +4,15 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 
 ## [Unreleased]
 
+### Security
+- **Grundriss-Hintergrund kann kein Skript mehr einschleusen.** Der Websocket-Befehl
+  `powerline/topology/layout/set` speicherte jeden beliebigen Text als Hintergrund,
+  und die Topologie-Karte setzte ihn unmaskiert in das `href` des SVG-Bildes. Jeder
+  angemeldete Benutzer (auch ohne Adminrechte) konnte so Skript hinterlegen, das im
+  Browser jedes Betrachters der Karte läuft. Jetzt nimmt der Server nur noch
+  Base64-Bild-Data-URLs (PNG, JPEG, GIF, WebP) an, und die Karte zeigt nur solche an,
+  maskiert; das gilt auch für bereits gespeicherte Werte.
+
 ## [261209] - 2026-12-09
 
 ### Added

@@ -811,9 +811,11 @@
 
       // Optional floor-plan background behind the mesh. Clipped to the card's
       // rounded rectangle; "meet" keeps the whole plan visible (letterboxed).
-      if (this._userLayout && this._userLayout.background) {
+      // Only image data URLs are rendered, and escaped, so a stored value can
+      // never break out of the href attribute (the server enforces the same).
+      if (this._userLayout && this._isSafeBackground(this._userLayout.background)) {
         parts.push(
-          `<image class="floorplan" href="${this._userLayout.background}" x="0" y="0"` +
+          `<image class="floorplan" href="${this._escape(this._userLayout.background)}" x="0" y="0"` +
             ` width="${VIEW_W}" height="${VIEW_H}" preserveAspectRatio="xMidYMid meet"` +
             ` clip-path="url(#mesh-clip)"></image>`
         );
@@ -1915,6 +1917,15 @@
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
+    }
+
+    // A floor plan is a base64 raster image data URL, as produced by
+    // _loadBackgroundFile. Mirrors BACKGROUND_DATA_URL_RE in __init__.py.
+    _isSafeBackground(value) {
+      return (
+        typeof value === "string" &&
+        /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+      );
     }
   }
 
