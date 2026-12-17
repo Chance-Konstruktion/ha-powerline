@@ -26,17 +26,26 @@ the adapter's original firmware. This file is an independent implementation
 -- no third-party code is copied. Note that the encoding is obfuscation, not
 encryption: on the LAN the password is only as safe as plain HTTP allows.
 
-Standard library only, blocking -- the integration calls it from the
-executor, like the raw-socket HomePlug code.
+A second, encrypted web interface (TL-WPA8631P v4, #125) is described at
+``su_login`` below; it is tried only when the unit refuses the request above
+as unknown and its login page shows that interface.
+
+Blocking -- the integration calls it from the executor, like the raw-socket
+HomePlug code. Standard library only, except AES for the encrypted web
+interface, which comes from ``cryptography`` (part of every Home Assistant).
 """
 
 from __future__ import annotations
 
+import base64
 import errno
+import hashlib
 import http.client
+import json
 import re
+import secrets
 import socket
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 # Fixed values from TP-Link's web interface (orgAuthPwd). Not a secret: every
 # adapter serves them to any browser in its login page's JavaScript, and they
@@ -327,13 +336,26 @@ def login(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> str:
 
 def check_login(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> None:
     """Prove host and password work, without changing anything on the unit."""
-    login(host, password, timeout)
+    host = normalize_host(host)
+    try:
+        login(host, password, timeout)
+    except WebError as err:
+        if not _try_su(host, timeout, err):
+            raise
+        session = su_login(host, password, timeout)
+        session.logout()
 
 
 def reboot(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> None:
     """Log in and reboot the whole unit. Raises ``WebError`` on any failure."""
-    session_id = login(host, password, timeout)
     host = normalize_host(host)
+    try:
+        session_id = login(host, password, timeout)
+    except WebError as err:
+        if not _try_su(host, timeout, err):
+            raise
+        su_login(host, password, timeout).reboot()
+        return
     try:
         reply = _lines(_post(host, _session_query(6, 1, session_id), timeout, STEP_REBOOT))
     except WebError as err:
@@ -346,6 +368,322 @@ def reboot(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> None:
         ) from err
     if not reply or reply[0] != REPLY_OK:
         raise WebError(STAGE_REBOOT, f"{STEP_REBOOT}: reboot refused ({_shape(reply)})")
+
+
+# -- encrypted web interface (TL-WPA8631P v4, #125) -------------------------------
+#
+# Newer Wi-Fi adapters (TL-WPA8631P v4 is the reported case) serve another
+# web interface: its web server has no handler for ``POST /?code=7`` at all
+# (HTTP 501 "No RPM for this combination of URL and method"), and the login
+# page instead loads ``tpEncrypt.js`` and talks JSON to ``/login?form=...``.
+# The sequence below is read from the login page and scripts of the original
+# firmware (TL-WPA8631P(EU) V4 220510; the reporter's adapter serves the same
+# scripts with the same sizes):
+#
+# 1. ``POST /login?form=keys`` (``operation=read``) -> ``data.password`` =
+#    ``[n, e]``, the RSA key for the password.
+# 2. ``POST /login?form=check_factory_default`` -> ``data.is_default``. A unit
+#    without a password would set one with ``initial_login`` -- we never do
+#    that and stop instead.
+# 3. ``POST /login?form=auth`` -> ``data.key`` = ``[n, e]`` (signing key) and
+#    ``data.seq``.
+# 4. The page makes a random AES key and IV (16 characters each),
+#    ``hash = MD5("" + password)`` (the user name is empty), and sends
+#    ``POST /login?form=login`` with ``data`` = AES-128-CBC (PKCS#7, base64)
+#    of ``operation=login&password=<RSA(password)>`` and ``sign`` = RSA of
+#    ``k=<key>&i=<iv>&h=<hash>&s=<seq + len(data)>`` in 64-character pieces.
+# 5. Every later request is sent the same way, signed with
+#    ``h=<hash>&s=<seq + len(data)>``; the reboot is ``POST /admin/reboot.json``
+#    with ``operation=write``. Answers are ``{"data": <AES base64>}`` around
+#    ``{"success": ..., "errorcode": ..., "data": ...}``.
+#
+# "RSA" is TP-Link's: no padding, the text's bytes left-aligned and filled
+# with zero bytes to the key length, the result as lower-case hex padded to
+# the length of ``n``. The URL carries no ``stok`` (it is empty in this
+# firmware); the session lives in the web server, so cookies it sets are kept
+# and sent back like a browser does.
+
+STEP_SU_KEYS = "password key request (login?form=keys)"
+STEP_SU_DEFAULT = "factory default check (login?form=check_factory_default)"
+STEP_SU_AUTH = "signing key request (login?form=auth)"
+STEP_SU_LOGIN = "login (login?form=login)"
+STEP_SU_REBOOT = "reboot request (admin/reboot.json)"
+STEP_SU_LOGOUT = "logout (admin/logout.htm)"
+
+# The login page of this web interface contains this call; the WPA4220 page
+# does not.
+SU_LOGIN_MARKER = "login?form=auth"
+
+# Answers the legacy key request gets from a web server that does not know it.
+_SU_FALLBACK_STATUS = (404, 501)
+
+_SU_HEADERS = {
+    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+    "Accept": "application/json, text/javascript, */*; q=0.01",
+    "X-Requested-With": "XMLHttpRequest",
+}
+
+_DIGITS = "0123456789"
+
+
+def _try_su(host: str, timeout: float, err: WebError) -> bool:
+    """True when the legacy key request failed because the unit speaks the
+    encrypted web interface instead (checked on its login page)."""
+    if err.stage != STAGE_HTTP or err.status not in _SU_FALLBACK_STATUS:
+        return False
+    if not err.detail.startswith(STEP_TOKEN):
+        return False
+    try:
+        status, _, _, body = _raw_request(
+            host, "GET", "/", {"User-Agent": USER_AGENT}, timeout
+        )
+    except WebError:
+        return False
+    return status == 200 and SU_LOGIN_MARKER in body.decode("utf-8", errors="replace")
+
+
+def _su_text_bytes(text: str) -> list[int]:
+    """The bytes TP-Link's ``nopadding`` makes of a string.
+
+    ASCII stays as it is. For other characters the JavaScript writes the
+    UTF-8 bytes of each character in reverse order -- reproduced as it is,
+    because the adapter decodes what its own page sends.
+    """
+    out: list[int] = []
+    for c in _code_units(text):
+        if c < 128:
+            out.append(c)
+        elif c < 2048:
+            out += [(c & 63) | 128, (c >> 6) | 192]
+        else:
+            out += [(c & 63) | 128, ((c >> 6) & 63) | 128, (c >> 12) | 224]
+    return out
+
+
+def su_rsa(text: str, n_hex: str, e_hex: str) -> str:
+    """TP-Link's ``$.su.encrypt(text, [n, e], 0)``: raw RSA without padding."""
+    try:
+        n = int(n_hex, 16)
+        e = int(e_hex, 16)
+    except (TypeError, ValueError):
+        raise WebError(STAGE_TOKEN, "RSA key is not hexadecimal") from None
+    if n <= 0 or e <= 0:
+        raise WebError(STAGE_TOKEN, "RSA key is empty")
+    size = (n.bit_length() + 7) // 8
+    data = _su_text_bytes(text)
+    if len(data) > size:
+        raise WebError(STAGE_LOGIN, "text too long for the adapter's RSA key")
+    m = int.from_bytes(bytes(data) + bytes(size - len(data)), "big")
+    result = format(pow(m, e, n), "x")
+    if len(result) % 2:
+        result = "0" + result
+    return result.rjust(len(n_hex) or 256, "0")
+
+
+def _su_random() -> str:
+    return "".join(secrets.choice(_DIGITS) for _ in range(16))
+
+
+def _aes():
+    try:
+        from cryptography.hazmat.primitives import padding
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    except ImportError as err:  # Home Assistant always ships cryptography
+        raise WebError(STAGE_TOKEN, "Python package cryptography is missing") from err
+    return padding, Cipher, algorithms, modes
+
+
+def su_aes_encrypt(plain: str, key: str, iv: str) -> str:
+    """CryptoJS AES-128-CBC with PKCS#7 padding, base64 like the web page."""
+    padding, cipher_cls, algorithms, modes = _aes()
+    padder = padding.PKCS7(128).padder()
+    data = padder.update(plain.encode("utf-8")) + padder.finalize()
+    enc = cipher_cls(algorithms.AES(key.encode()), modes.CBC(iv.encode())).encryptor()
+    return base64.b64encode(enc.update(data) + enc.finalize()).decode("ascii")
+
+
+def su_aes_decrypt(text: str, key: str, iv: str) -> str:
+    padding, cipher_cls, algorithms, modes = _aes()
+    raw = base64.b64decode(text)
+    dec = cipher_cls(algorithms.AES(key.encode()), modes.CBC(iv.encode())).decryptor()
+    data = dec.update(raw) + dec.finalize()
+    unpadder = padding.PKCS7(128).unpadder()
+    return (unpadder.update(data) + unpadder.finalize()).decode("utf-8")
+
+
+class SuSession:
+    """One login to the encrypted web interface."""
+
+    def __init__(self, host: str, timeout: float) -> None:
+        self.host = host
+        self.timeout = timeout
+        # The login page clears this cookie on load, so a browser sends it
+        # empty; cookies the web server sets are added to it.
+        self.cookies: dict[str, str] = {"Authorization": ""}
+        self.key = _su_random()
+        self.iv = _su_random()
+        self.hash = ""
+        self.seq = 0
+        self.sign_key: tuple[str, str] = ("", "")
+
+    # transport
+
+    def post(self, path: str, fields: dict[str, str], step: str) -> dict:
+        """POST form fields, return the JSON answer (still encrypted or not)."""
+        name, _, port = self.host.partition(":")
+        conn = http.client.HTTPConnection(
+            name, int(port) if port else 80, timeout=self.timeout
+        )
+        body = urlencode(fields).encode("ascii")
+        headers = {
+            "Referer": f"http://{self.host}/",
+            "User-Agent": USER_AGENT,
+            **_SU_HEADERS,
+            "Content-Length": str(len(body)),
+            "Cookie": "; ".join(f"{k}={v}" for k, v in self.cookies.items()),
+        }
+        try:
+            conn.request("POST", path, body=body, headers=headers)
+            resp = conn.getresponse()
+            data = resp.read(64 * 1024)
+            for key, value in resp.getheaders():
+                if key.lower() == "set-cookie":
+                    cookie = value.split(";", 1)[0]
+                    c_name, sep, c_value = cookie.partition("=")
+                    if sep and c_name.strip():
+                        self.cookies[c_name.strip()] = c_value.strip()
+        except (OSError, http.client.HTTPException) as err:
+            plain = _transport_error(err)
+            raise WebError(plain.stage, f"{step}: {plain.detail}") from err
+        finally:
+            conn.close()
+        if resp.status != 200:
+            raise WebError(
+                STAGE_HTTP, f"{step}: HTTP {resp.status} {resp.reason}".strip(),
+                status=resp.status,
+            )
+        try:
+            answer = json.loads(data.decode("utf-8", errors="replace"))
+        except ValueError:
+            raise WebError(
+                STAGE_TOKEN, f"{step}: answer is not JSON ({len(data)} bytes)"
+            ) from None
+        if not isinstance(answer, dict):
+            raise WebError(STAGE_TOKEN, f"{step}: unexpected JSON answer")
+        return answer
+
+    def read_plain(self, path: str, step: str) -> dict:
+        """An unencrypted ``operation=read``; returns its ``data`` part."""
+        answer = self.post(path, {"operation": "read"}, step)
+        if answer.get("success") is not True or not isinstance(answer.get("data"), dict):
+            raise WebError(STAGE_TOKEN, f"{step}: {_su_failure(answer)}")
+        return answer["data"]
+
+    def signature(self, data_len: int, is_login: bool) -> str:
+        text = f"h={self.hash}&s={self.seq + data_len}"
+        if is_login:
+            text = f"k={self.key}&i={self.iv}&" + text
+        n_hex, e_hex = self.sign_key
+        return "".join(
+            su_rsa(text[pos:pos + 64], n_hex, e_hex) for pos in range(0, len(text), 64)
+        )
+
+    def call(self, path: str, fields: dict[str, str], step: str,
+             is_login: bool = False) -> dict:
+        """An encrypted, signed request; returns the decrypted answer."""
+        data = su_aes_encrypt(urlencode(fields), self.key, self.iv)
+        answer = self.post(
+            path, {"sign": self.signature(len(data), is_login), "data": data}, step
+        )
+        if isinstance(answer.get("data"), str) and "success" not in answer:
+            try:
+                answer = json.loads(su_aes_decrypt(answer["data"], self.key, self.iv))
+            except (ValueError, UnicodeDecodeError):
+                raise WebError(STAGE_TOKEN, f"{step}: answer could not be decrypted") from None
+            if not isinstance(answer, dict):
+                raise WebError(STAGE_TOKEN, f"{step}: unexpected JSON answer")
+        return answer
+
+    # actions
+
+    def reboot(self) -> None:
+        try:
+            answer = self.call("/admin/reboot.json", {"operation": "write"}, STEP_SU_REBOOT)
+        except WebError as err:
+            if err.stage in (STAGE_HTTP, STAGE_TOKEN):
+                raise
+            raise WebError(
+                STAGE_REBOOT,
+                f"no reply, the adapter may already be restarting ({err.detail})",
+            ) from err
+        if answer.get("success") is not True:
+            raise WebError(
+                STAGE_REBOOT, f"{STEP_SU_REBOOT}: reboot refused ({_su_failure(answer)})"
+            )
+
+    def logout(self) -> None:
+        """End the session so a browser can log in at once (best effort)."""
+        try:
+            self.call("/admin/logout.htm", {"operation": "write"}, STEP_SU_LOGOUT)
+        except WebError:
+            pass
+
+
+def _su_failure(answer: dict) -> str:
+    """Describe a refused answer without any session values."""
+    code = answer.get("errorcode")
+    parts = [f"errorcode {str(code)[:40]!r}" if code is not None else "no success flag"]
+    data = answer.get("data")
+    if isinstance(data, dict):
+        numbers = [
+            f"{k}={v}" for k, v in data.items()
+            if isinstance(v, int) and not isinstance(v, bool)
+        ]
+        if numbers:
+            parts.append(", ".join(numbers[:4]))
+    return "; ".join(parts)
+
+
+def _su_key(value: object, step: str) -> tuple[str, str]:
+    if (
+        isinstance(value, list) and len(value) == 2
+        and all(isinstance(x, str) and x for x in value)
+    ):
+        return value[0], value[1]
+    raise WebError(STAGE_TOKEN, f"{step}: no RSA key in the answer")
+
+
+def su_login(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> SuSession:
+    """Log in to the encrypted web interface. Raises ``WebError`` on failure."""
+    session = SuSession(normalize_host(host), timeout)
+    pw_key = _su_key(session.read_plain("/login?form=keys", STEP_SU_KEYS).get("password"),
+                     STEP_SU_KEYS)
+    default = session.read_plain("/login?form=check_factory_default", STEP_SU_DEFAULT)
+    if default.get("is_default") in (True, 1, "1", "true"):
+        # The page would now *set* the password (initial_login) -- never here.
+        raise WebError(
+            STAGE_LOGIN,
+            f"{STEP_SU_DEFAULT}: the adapter has no web password yet; set one "
+            "on its web page first",
+        )
+    auth = session.read_plain("/login?form=auth", STEP_SU_AUTH)
+    session.sign_key = _su_key(auth.get("key"), STEP_SU_AUTH)
+    try:
+        session.seq = int(str(auth.get("seq")))
+    except ValueError:
+        raise WebError(STAGE_TOKEN, f"{STEP_SU_AUTH}: no sequence number") from None
+    session.hash = hashlib.md5(password.encode("utf-8")).hexdigest()  # noqa: S324
+    answer = session.call(
+        "/login?form=login",
+        {"operation": "login", "password": su_rsa(password, *pw_key)},
+        STEP_SU_LOGIN,
+        is_login=True,
+    )
+    if answer.get("success") is not True:
+        raise WebError(
+            STAGE_LOGIN, f"{STEP_SU_LOGIN}: password rejected ({_su_failure(answer)})"
+        )
+    return session
 
 
 # -- web diagnostics (developer beta, #123) -------------------------------------
@@ -395,13 +733,13 @@ _TAG = re.compile(r"<[^>]+>")
 
 def _raw_request(
     host: str, method: str, path: str, headers: dict[str, str], timeout: float,
-    limit: int = PROBE_PAGE_LIMIT,
+    limit: int = PROBE_PAGE_LIMIT, body: bytes = b"",
 ) -> tuple[int, str, list[tuple[str, str]], bytes]:
     """One plain HTTP request; transport errors are raised as ``WebError``."""
     name, _, port = host.partition(":")
     conn = http.client.HTTPConnection(name, int(port) if port else 80, timeout=timeout)
     try:
-        conn.request(method, path, body=b"" if method == "POST" else None, headers=headers)
+        conn.request(method, path, body=body if method == "POST" else None, headers=headers)
         resp = conn.getresponse()
         return resp.status, resp.reason, resp.getheaders(), resp.read(limit)
     except (OSError, http.client.HTTPException) as err:
@@ -456,6 +794,7 @@ def probe(host: str, timeout: float = DEFAULT_TIMEOUT) -> str:
     referer = f"http://{host}/"
     base = {"User-Agent": USER_AGENT}
     out = [f"Powerline web probe (tplink_web), target <host>, timeout {timeout:g}s"]
+    su_page = False
 
     # 1. the login page and its scripts
     out.append("GET /")
@@ -465,6 +804,7 @@ def probe(host: str, timeout: float = DEFAULT_TIMEOUT) -> str:
         out.append(f"  failed: {err.stage} {err.detail}")
     else:
         page = body.decode("utf-8", errors="replace")
+        su_page = SU_LOGIN_MARKER in page
         title = _TITLE.search(page)
         out.append(f"  HTTP {status} {reason}, {len(body)} bytes")
         out.extend(_header_lines(headers, host))
@@ -516,4 +856,47 @@ def probe(host: str, timeout: float = DEFAULT_TIMEOUT) -> str:
             continue
         out.append(f"  HTTP {status} {reason}, {_reply_shape(body, status)}")
         out.extend(_header_lines(r_headers, host))
+
+    # 3. the encrypted web interface (#125): its unencrypted read requests
+    if su_page:
+        for form in ("keys", "check_factory_default", "auth"):
+            out.append(f"POST /login?form={form} (operation=read)")
+            try:
+                status, reason, r_headers, body = _raw_request(
+                    host, "POST", f"/login?form={form}",
+                    {"Referer": referer, "User-Agent": USER_AGENT, **_SU_HEADERS,
+                     "Content-Length": "14"},
+                    timeout, limit=4096, body=b"operation=read",
+                )
+            except WebError as err:
+                out.append(f"  failed: {err.stage} {err.detail}")
+                continue
+            out.append(f"  HTTP {status} {reason}, {_su_shape(body)}")
+            out.extend(_header_lines(r_headers, host))
     return _mask("\n".join(out), host)
+
+
+def _su_shape(body: bytes) -> str:
+    """Structure of a JSON answer: keys, flags and value lengths, no values."""
+    try:
+        answer = json.loads(body.decode("utf-8", errors="replace"))
+    except ValueError:
+        plain = " ".join(_TAG.sub(" ", body.decode("utf-8", errors="replace")).split())
+        return f"{len(body)} bytes, not JSON: {plain[:120]!r}"
+    if not isinstance(answer, dict):
+        return f"JSON {type(answer).__name__}"
+
+    def describe(value: object) -> str:
+        if isinstance(value, bool) or value is None:
+            return str(value)
+        if isinstance(value, (int, float)):
+            return "number"
+        if isinstance(value, str):
+            return f"text({len(value)})"
+        if isinstance(value, list):
+            return "[" + ", ".join(describe(v) for v in value[:4]) + "]"
+        if isinstance(value, dict):
+            return "{" + ", ".join(f"{k}: {describe(v)}" for k, v in list(value.items())[:8]) + "}"
+        return type(value).__name__
+
+    return "JSON " + describe(answer)
