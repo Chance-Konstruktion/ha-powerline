@@ -629,6 +629,10 @@ class SuSession:
             pass
 
 
+# Login answers that mean "someone else is logged in", not "wrong password".
+SU_BUSY_CODES = ("timeout", "user conflict")
+
+
 def _su_failure(answer: dict) -> str:
     """Describe a refused answer without any session values."""
     code = answer.get("errorcode")
@@ -680,6 +684,16 @@ def su_login(host: str, password: str, timeout: float = DEFAULT_TIMEOUT) -> SuSe
         is_login=True,
     )
     if answer.get("success") is not True:
+        if answer.get("errorcode") in SU_BUSY_CODES:
+            # The web interface allows one session at a time; an open browser
+            # session makes the adapter refuse us with "timeout" (#125).
+            raise WebError(
+                STAGE_LOGIN,
+                f"{STEP_SU_LOGIN}: the adapter allows only one web session and "
+                "another one is active; log out of its web page in the browser "
+                f"(or wait until that session expires) and try again "
+                f"({_su_failure(answer)})",
+            )
         raise WebError(
             STAGE_LOGIN, f"{STEP_SU_LOGIN}: password rejected ({_su_failure(answer)})"
         )

@@ -62,7 +62,8 @@ class FakeSu:
     """Answers like the TL-WPA8631P v4 web interface."""
 
     def __init__(self, password=PASSWORD, is_default=False, page=LOGIN_PAGE,
-                 reboot_ok=True):
+                 reboot_ok=True, busy=False):
+        self.busy = busy  # another browser session is logged in
         self.password = password
         self.is_default = is_default
         self.page = page
@@ -139,6 +140,8 @@ class FakeSu:
             password = _rsa_decrypt(fields["password"][0], PW_KEY)
             expected_hash = hashlib.md5(password.encode()).hexdigest()
             assert signed["h"] == expected_hash
+            if self.busy:
+                return self._encrypted(key, iv, {"success": False, "errorcode": "timeout"})
             if password != self.password:
                 return self._encrypted(key, iv, {
                     "success": False, "errorcode": "login failed",
@@ -217,6 +220,21 @@ def test_wrong_password_is_a_login_error_and_no_reboot(su):
     assert "login failed" in err.value.detail
     assert "falsch" not in str(err.value)
     assert su.reboots == 0
+
+
+def test_active_browser_session_is_named_not_a_wrong_password():
+    # #125 (dan-el): with the web page still open, the login answers "timeout".
+    fake = FakeSu(busy=True)
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.reboot(fake.host, PASSWORD, timeout=2)
+        assert err.value.stage == web.STAGE_LOGIN
+        assert "another one is active" in err.value.detail
+        assert "log out" in err.value.detail
+        assert "password rejected" not in err.value.detail
+        assert fake.reboots == 0
+    finally:
+        fake.close()
 
 
 def test_unit_without_password_is_never_given_one():
