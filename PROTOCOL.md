@@ -555,7 +555,11 @@ re-sends the close several times until it gets the `0x0112` confirm (status
 all-zero). `_qca_write_pib(..., close_retries=8)` mirrors this.
 
 **Detection** (`fritz.py`): AVM OUI (`5C:49:79`, …) or an `AVM`/`FRITZ` marker in
-the firmware/HFID string.
+the firmware/HFID string. PIB length `0x2644` is only a transfer boundary, not
+an AVM identity: the TL-WPA4220 V5 also has this length. State reads therefore
+select AVM-specific LED offsets and the no-power-saving result only after the
+OUI/firmware identity check; otherwise generic QCA offsets and power-saving
+bytes remain in use.
 
 ### FRITZ!Powerline 1220E identification (QCA7500)
 
