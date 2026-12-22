@@ -115,13 +115,31 @@ def test_neighbour_is_not_queried():
     hp._send_recv.assert_not_called()
 
 
-def test_preserve_non_avm_version_query():
+def test_non_avm_mmv1_response_does_not_trigger_mmv0_fallback():
     hp = adapter()
     mac = "EC:08:6B:00:00:01"
     hp._mark_chipset(mac, "qualcomm")
-    hp._fetch_device_info({mac: {"tx_rate": 31}})
+    body = bytes([0x31, 5]) + b"2.3.4"
+    hp._send_recv.return_value = [(0xA001, mac, reply(mac, mmv=1, body=body))]
+    devices = {mac: {"tx_rate": 31}}
+    hp._fetch_device_info(devices)
     hp._send_recv.assert_called_once()
     assert hp._send_recv.call_args.args[1][14:17] == bytes.fromhex("0100a0")
+    assert devices[mac]["firmware_ver"] == "2.3.4"
+
+
+def test_non_avm_qca_retries_mmv0_only_after_mmv1_silence():
+    hp = adapter()
+    mac = "EC:08:6B:00:00:01"
+    hp._mark_chipset(mac, "qualcomm")
+    hp._send_recv.side_effect = [[], [(0xA001, mac, reply(mac, mmv=0))]]
+    devices = {mac: {"tx_rate": 31}}
+    hp._fetch_device_info(devices)
+    assert hp._send_recv.call_count == 2
+    sent = [call.args[1][14:17] for call in hp._send_recv.call_args_list]
+    assert sent == [bytes.fromhex("0100a0"), bytes.fromhex("0000a0")]
+    assert devices[mac]["firmware_ver"] == "3.1.0.0-39"
+    assert hp._fw_hint[mac] == "3.1.0.0-39"
 
 
 def test_manufacturer_rejects_truncation_and_failed_status():

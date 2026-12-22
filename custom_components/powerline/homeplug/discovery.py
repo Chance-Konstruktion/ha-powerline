@@ -2,13 +2,12 @@
 import struct
 import time
 
-from .avm_info import identify, uses_1220e_checks
+from .avm_info import identify, query as query_qca_info, uses_1220e_checks
 from .const import (
     BROADCAST_MAC,
     CC_DISCOVER_LIST_CNF,
     CC_DISCOVER_LIST_REQ,
     ETH_HDR,
-    HPAV_MME_HDR,
     MX_DISCOVER_CNF,
     MX_DISCOVER_REQ,
     MX_GET_PARAM_CNF,
@@ -29,7 +28,6 @@ from .const import (
     VS_NW_INFO_REQ,
     VS_NW_STATS_CNF,
     VS_NW_STATS_REQ,
-    VS_SW_VER_CNF,
     VS_SW_VER_REQ,
     _LOGGER,
     _locked,
@@ -736,18 +734,18 @@ class DiscoveryMixin:
                                 devices[mac]["firmware_ver"] = ver
 
             if cs in ("qualcomm", "unknown"):
-                # QCA VS_SW_VER
+                # QCA VS_SW_VER: try the usual MMV 1 first. Only if the adapter
+                # is completely silent do we retry MMV 0 (unfragmented); a
+                # confirmation on MMV 1, even one with an unusable version body,
+                # must not trigger an extra request.
                 if not devices[mac].get("firmware_ver"):
-                    frame = build_qca_frame(dst, self._src_mac, VS_SW_VER_REQ)
-                    for mmtype, src, data in self._send_recv(
-                            self._sock_hpav, frame, 1.5):
-                        if mmtype == VS_SW_VER_CNF:
-                            off = ETH_HDR + HPAV_MME_HDR + 3
-                            if len(data) > off + 3 and data[off] == 0:
-                                ver_len = data[off + 2]
-                                ver = data[off+3:off+3+ver_len].decode(
-                                    "ascii", errors="ignore").rstrip("\x00")
-                                devices[mac]["firmware_ver"] = ver
-                                # Let FritzMixin recognise AVM "Custom" firmware
-                                # (e.g. "...-CS") on AVM OUIs we don't list.
-                                self.note_firmware(mac, ver)
+                    status, ver = query_qca_info(
+                        self, mac, VS_SW_VER_REQ, 1, deadline)
+                    if status == "silent":
+                        status, ver = query_qca_info(
+                            self, mac, VS_SW_VER_REQ, 0, deadline)
+                    if ver:
+                        devices[mac]["firmware_ver"] = ver
+                        # Let FritzMixin recognise AVM "Custom" firmware
+                        # (e.g. "...-CS") on AVM OUIs we don't list.
+                        self.note_firmware(mac, ver)
