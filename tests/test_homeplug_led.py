@@ -909,6 +909,33 @@ class TestFritzStateQuery(TestCase):
         states = self._query(self._pib(0x42))
         self.assertIsNone(states[self.FRITZ]["led"])
 
+    def test_non_avm_with_avm_pib_size_uses_generic_qca_layout(self) -> None:
+        """0x2644 is a size boundary, not proof that the adapter is AVM."""
+        mac = "EC:08:6B:54:FE:E3"  # TP-Link OUI, no AVM firmware marker
+        hp = HomeplugAV("eth0")
+        hp._chipset_by_mac = {mac: "qualcomm"}
+        hp._sock_mx = MagicMock()
+        hp._sock_hpav = MagicMock()
+        pib = bytearray(AVM_PIB_SIZE)
+        for offset in _MODULE.QCA_LED_OFFSETS:
+            pib[offset] = 0x01  # generic QCA table says LEDs are off
+        pib[QCA_POWERSAVE_PROBE] = 0x01
+        # This AVM-only offset is deliberately implausible. It must not divert
+        # this TP-Link into AVM's seven-byte LED table / no-power-saving path.
+        self.assertNotIn(FRITZ_LED_OFFSETS[3], _MODULE.QCA_LED_OFFSETS)
+        pib[FRITZ_LED_OFFSETS[3]] = 0x42
+
+        with (
+            patch.object(hp, "_open_hpav"),
+            patch.object(hp, "_close"),
+            patch.object(hp, "_pib_size", return_value=AVM_PIB_SIZE),
+            patch.object(hp, "_qca_read_pib", return_value=bytes(pib)),
+        ):
+            states = hp.query_device_states([mac])
+
+        self.assertIs(False, states[mac]["led"])
+        self.assertIs(True, states[mac]["power_saving"])
+
 
 class TestQueryStatesPerAdapterErrors(TestCase):
     """(#23) A send() error for one adapter must not break the whole query.
