@@ -379,10 +379,14 @@ XORs each delta into the checksums at `o % 4`** — no need to know the checksum
 algorithm, and it reproduces tpPLC's bytes exactly. `qca_pib_set_byte()`
 implements this; LED/QoS/power saving all go through the PIB read-modify-write.
 
-> Note: the 10 LED bytes all sit at offset `o % 4 == 3`, but they fall **outside**
-> the byte range covered by these two section checksums, so LED toggles leave
-> `0x0374`/`0x03BC` unchanged. The whole-PIB **open checksum** (above) still
-> changes on every write and is what the adapter validates before applying.
+> The 10 LED bytes all sit at offset `o % 4 == 3`, so each changed byte
+> contributes its XOR delta to byte 3 of both section checksums via
+> `qca_pib_set_byte()`. In the uniform tpPLC captures all ten bytes change
+> together, an even count whose XOR deltas cancel; this is why those captures
+> show no section-checksum delta. The factory WPA4220 V5 table is mixed
+> (`0 0 0 0 0 1 1 1 1 1`): switching it to all-on changes only five bytes,
+> so both section-checksum bytes must be updated. The whole-PIB **open checksum**
+> is independently recalculated from the complete PIB on every write.
 
 **PHY rate** comes from `VS_NW_INFO` (`0xA039`). The confirm ends in a **station
 list**, one 24-byte entry per peer:

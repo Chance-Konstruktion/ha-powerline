@@ -283,7 +283,51 @@ class TestQcaLedPib(TestCase):
         for o in offsets:
             self.assertEqual(written[o], 0x00)          # ON = 0x00
         changed = [i for i in range(size) if written[i] != pib[i]]
-        self.assertEqual(sorted(changed), sorted(offsets))  # nothing else touched
+        self.assertEqual(sorted(changed), sorted(offsets))  # captured uniform table: XOR deltas cancel
+
+    def test_mixed_factory_led_table_updates_section_checksums(self) -> None:
+        """The WPA4220 V5 factory table has five 0s then five 1s.
+
+        Turning it on changes only five bytes. Each delta must therefore be
+        folded into byte 3 of both section checksums, unlike the uniform
+        ten-byte tpPLC capture where the checksum deltas cancel.
+        """
+        hp = HomeplugAV("eth0")
+        size = _MODULE.QCA_PIB_SIZE
+        offsets = _MODULE.QCA_LED_OFFSETS
+        pib = bytearray(size)
+        for o in offsets[5:]:
+            _MODULE.qca_pib_set_byte(pib, o, 0x01)
+        self.assertEqual([pib[o] for o in offsets],
+                         [0, 0, 0, 0, 0, 1, 1, 1, 1, 1])
+
+        expected = bytearray(pib)
+        for o in offsets:
+            _MODULE.qca_pib_set_byte(expected, o, 0x00)
+        captured = {}
+
+        def fake_write(mac, buf):
+            captured["pib"] = bytes(buf)
+            return True
+
+        def fake_read_chunk(dst, mac, off, clen):
+            return captured["pib"][off:off + clen]
+
+        with (
+            patch.object(hp, "_qca_read_pib", return_value=bytes(pib)),
+            patch.object(hp, "_qca_write_pib", side_effect=fake_write),
+            patch.object(hp, "_qca_read_chunk", side_effect=fake_read_chunk),
+        ):
+            self.assertTrue(hp._set_led_qualcomm("AA:BB:CC:DD:EE:FF", True))
+
+        written = captured["pib"]
+        self.assertEqual(written, bytes(expected))
+        self.assertEqual([written[o] for o in offsets], [0] * 10)
+        checksum_bytes = {o + 3 for o in _MODULE.QCA_CKSUM_OFFSETS}
+        changed = {i for i in range(size) if written[i] != pib[i]}
+        self.assertEqual(changed, set(offsets[5:]) | checksum_bytes)
+        for offset in checksum_bytes:
+            self.assertNotEqual(written[offset], pib[offset])
 
     def test_aborts_on_unexpected_led_table(self) -> None:
         """If the LED-table bytes aren't 0x00/0x01, refuse to write."""
