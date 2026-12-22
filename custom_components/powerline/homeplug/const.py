@@ -120,10 +120,10 @@ QCA_PIB_SIZE  = 0x2370          # 9072 bytes (write-open total length)
 QCA_PIB_CHUNK = 0x0578          # 1400-byte transfer chunks
 # LED-behavior table: each LED is an 8-byte descriptor and byte[3] is the
 # enable flag (0x01 = on, 0x00 = off). tpPLC's "LED off" toggles the enable
-# byte of these 10 activity LEDs (the power LED stays on). Offsets verified
-# byte-for-byte against tpPLC writes to BOTH adapters; the LED region is
-# outside the 0x0374/0x03BC checksum coverage, so toggling it leaves those
-# fields untouched (exactly what tpPLC does).
+# byte of these 10 activity LEDs (the power LED stays on). All offsets have
+# o % 4 == 3, so each changed byte folds into byte 3 of both 0x0374/0x03BC
+# via qca_pib_set_byte. Ten equal changes cancel in uniform captures; a mixed
+# table can change an odd number of bytes and must update the checksum.
 QCA_LED_OFFSETS = (0x1ED3, 0x1EFB, 0x1F03, 0x1F1B, 0x1F23,
                    0x1F2B, 0x1F43, 0x1F4B, 0x1F53, 0x1F6B)
 # Config changes (QoS, power saving) also update two XOR-checksum fields. The

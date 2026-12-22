@@ -85,7 +85,7 @@ class ControlMixin:
         value = 0x00 if on else 0x01
         buf = bytearray(pib)
         for o in QCA_LED_OFFSETS:
-            buf[o] = value
+            qca_pib_set_byte(buf, o, value)
         if not self._qca_write_pib(mac, bytes(buf)):
             return False
 
