@@ -925,9 +925,12 @@ class TestFritzStateQuery(TestCase):
         self.assertNotIn(FRITZ_LED_OFFSETS[3], _MODULE.QCA_LED_OFFSETS)
         pib[FRITZ_LED_OFFSETS[3]] = 0x42
 
-        with patch.object(hp, "_open_hpav"), patch.object(hp, "_close"), \\
-             patch.object(hp, "_pib_size", return_value=AVM_PIB_SIZE), \\
-             patch.object(hp, "_qca_read_pib", return_value=bytes(pib)):
+        with (
+            patch.object(hp, "_open_hpav"),
+            patch.object(hp, "_close"),
+            patch.object(hp, "_pib_size", return_value=AVM_PIB_SIZE),
+            patch.object(hp, "_qca_read_pib", return_value=bytes(pib)),
+        ):
             states = hp.query_device_states([mac])
 
         self.assertIs(False, states[mac]["led"])
