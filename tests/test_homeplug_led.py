@@ -313,9 +313,11 @@ class TestQcaLedPib(TestCase):
         def fake_read_chunk(dst, mac, off, clen):
             return captured["pib"][off:off + clen]
 
-        with patch.object(hp, "_qca_read_pib", return_value=bytes(pib)), \\
-             patch.object(hp, "_qca_write_pib", side_effect=fake_write), \\
-             patch.object(hp, "_qca_read_chunk", side_effect=fake_read_chunk):
+        with (
+            patch.object(hp, "_qca_read_pib", return_value=bytes(pib)),
+            patch.object(hp, "_qca_write_pib", side_effect=fake_write),
+            patch.object(hp, "_qca_read_chunk", side_effect=fake_read_chunk),
+        ):
             self.assertTrue(hp._set_led_qualcomm("AA:BB:CC:DD:EE:FF", True))
 
         written = captured["pib"]
