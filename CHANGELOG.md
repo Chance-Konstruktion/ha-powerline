@@ -4,6 +4,13 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 
 ## [Unreleased]
 
+### Fixed
+- **Abgelehnte Einstellungen gelten nicht mehr als gesetzt (QCA7420).** Lehnt ein
+  Adapter eine Änderung ab, liefert er die neuen Werte trotzdem bis zum Neustart,
+  gespeichert hat er sie nicht. Ein zweiter QoS-Versuch meldete deshalb Erfolg, ohne
+  etwas zu schreiben, und die nächste LED- oder Energiesparänderung hätte die
+  abgelehnte Einstellung mitgespeichert. Jetzt zählt der gespeicherte Stand.
+
 ## [261217] - 2026-12-17
 
 ### Added

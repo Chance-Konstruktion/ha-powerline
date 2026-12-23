@@ -275,9 +275,9 @@ Qualcomm Atheros HomePlug AV Device
 > 🛡️ **Why this can't brick an adapter.** We never write a hard-coded PIB — only
 > the device's own image with a handful of bytes changed, and the frames are
 > **byte-identical to tpPLC's** (verified against captures from both adapters).
-> Because the open checksum is now correct, a malformed write is cleanly
-> **rejected** (close status `31 00 30`) rather than half-applied, and the
-> integration detects that and reverts the entity. Raw `VS_WR_MOD` (`0xA020`) /
+> A malformed write is **rejected** at the close (status `31 00 30` or
+> `31 00 5d`) and never stored, and the integration detects that and reverts the
+> entity. Raw `VS_WR_MOD` (`0xA020`) /
 > `VS_MOD_NVM` (`0xA028`), which *could* corrupt the config, are deliberately
 > **never** sent.
 
@@ -334,8 +334,8 @@ The `token` is a client-chosen 2-byte transaction id (same across open/data/clos
 on the wire it appears as `00 XX XX 00` at payload offset 13.
 The write-open `checksum` is the value the adapter validates to **apply** (not
 just store) the write — send a wrong one and the close confirm returns status
-`31 00 30` and the bytes never take effect (LED won't toggle, etc.); a correct
-one returns `00 00 00`. **Cracked:** it is the open-plc-utils `checksum32` —
+`31 00 30` and the write is not stored; a correct one returns `00 00 00`.
+**Cracked:** it is the open-plc-utils `checksum32` —
 the bitwise complement of a 32-bit XOR-fold over the whole PIB (little-endian
 words), stored little-endian:
 
@@ -349,6 +349,16 @@ checksum = (~fold) & 0xFFFFFFFF   # stored LE
 This is **universal** (no adapter-specific key) and is computed directly from the
 PIB being written by `qca_pib_checksum()`. The previous `0x0376 XOR 91 cb ab 39`
 formula was an artifact cracked from a single adapter and did not generalize.
+
+**What the close checks** (QCA7420 firmware 1.4.0.20 and 1.5.0.26): first the
+open checksum over the whole transferred image (`31 00 30`), then the checksums
+inside the PIB's own section headers (`31 00 5d`).
+
+> ⚠️ **A rejected write is still readable.** The data frames change the running
+> PIB before the close is checked. After `31 00 30` or `31 00 5d` a read returns
+> the new bytes until the adapter restarts, although nothing was stored. Whoever
+> edits that image next would store the rejected change too. `_qca_read_pib()`
+> puts the stored values back until the adapter stops serving the rejected ones.
 
 ### Decoded: QoS + PHY rate (QCA7420)
 **QoS** is a 2-byte value in the PIB at **`0x0ADC`** (LE):
@@ -530,10 +540,13 @@ close status 31 00 5d`):
 1. **Different PIB size.** A captured 510E PIB is **9796 bytes** (`0x2644`); the
    generic AV500 PIB is **9072 bytes** (`0x2370`, `QCA_PIB_SIZE`). The generic
    read/write used `QCA_PIB_SIZE`, so it read/wrote only the **first 9072 bytes**
-   of the 9796-byte image — truncating the PIB and sending a wrong open
-   length/checksum, which the firmware rejects. The fix reads/writes the
-   adapter's **real size** (`AVM_PIB_SIZE = 0x2644`); the open length and
-   checksum are derived from `len(pib)`, so they come out correct.
+   of the 9796-byte image. The fix reads/writes the adapter's **real size**
+   (`AVM_PIB_SIZE = 0x2644`); the open length and checksum are derived from
+   `len(pib)`. The short length was **not** what `31 00 5d` complained about:
+   the firmware accepts 9072 bytes on such an adapter if all checksums match and
+   keeps the remaining bytes. `5d` means a section checksum inside the PIB is
+   wrong. The LED path of that time changed LED bytes without updating those
+   checksums, which is the likely cause.
 2. **Different LED-table offsets.** AVM's larger PIB lays out **7** LED-enable
    bytes at `FRITZ_LED_OFFSETS = (0x1ED3, 0x1EFB, 0x1F03, 0x1F0B, 0x1F13,
    0x1F1B, 0x1F23)` (`0x00` = on, `0x01` = off) — different from the generic

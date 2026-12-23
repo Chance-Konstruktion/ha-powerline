@@ -37,6 +37,10 @@ class _HomeplugBase:
         # Monotonic time of the last confirmed Broadcom LED write per adapter.
         # A second Apply immediately afterwards can hit firmware commit busy time.
         self._led_last_success: dict[str, float] = {}
+        # Last full PIB per adapter, and the bytes of a refused write the
+        # adapter may still serve: {offset: (stored, refused)}. See pib.py.
+        self._pib_last_read: dict[str, bytes] = {}
+        self._pib_refused: dict[str, dict[int, tuple[int, int]]] = {}
         # Firmware/HFID strings learned during discovery, used by FritzMixin to
         # identify AVM "Custom" firmware on AVM OUIs we don't list explicitly.
         self._fw_hint: dict[str, str] = {}
