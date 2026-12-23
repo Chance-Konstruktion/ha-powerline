@@ -90,8 +90,9 @@ VS_RS_DEV_REQ        = 0xA01C;  VS_RS_DEV_CNF        = 0xA01D  # reset/restart d
 # VS_MODULE_MAC=1<<0, VS_MODULE_PIB=1<<1, VS_MODULE_FORCE=1<<4. Intentionally
 # NOT used — a bad raw PIB write could lose the network key / brick the adapter.
 # Control instead goes through the chunked module-op path (0xA0B0, below): a
-# read-modify-write of the adapter's own PIB with the universal open checksum,
-# which the firmware rejects cleanly if malformed (never half-applied).
+# read-modify-write of the adapter's own PIB with the universal open checksum.
+# A malformed image is rejected at the close and never stored, but the running
+# PIB already holds the new bytes until the adapter restarts (see pib.py).
 # VS_SET_LED_BEHAVIOR (0xA094) has no payload struct in open-plc-utils, but the
 # Netgear utility uses it on INT6x00/INT7400 adapters (XAV5001/XAV5004, #122):
 # MMV=0x00, no FMI, count + 7 x 4-byte GPIO records. Replayed verbatim from the

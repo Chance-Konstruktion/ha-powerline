@@ -626,6 +626,105 @@ class TestQcaQos(TestCase):
         self.assertEqual(struct.unpack_from("<H", w, c1)[0], 0x4837)
 
 
+class _FakeQca:
+    """Module-op side of a QCA7420: data frames reach the running PIB before the close.
+
+    A rejected close leaves them there. Only an accepted close updates the
+    stored image, and that is what the adapter starts from.
+    """
+
+    def __init__(self, reject: bytes = b"\x31\x00\x30") -> None:
+        self.stored = bytes(_MODULE.QCA_PIB_SIZE)
+        self.running = bytearray(self.stored)
+        self.reject = reject
+        self.drop_data_at = None
+
+    def restart(self) -> None:
+        self.running = bytearray(self.stored)
+
+    def send_recv(self, _sock, frame, *_args, **_kwargs):
+        payload = frame[ETH_HDR + 6:]
+        op = payload[4:6]
+        reply = bytearray(27)
+        if op == b"\x01\x00":
+            length, offset = _struct.unpack_from("<HH", payload, 17)
+            _struct.pack_into("<I", reply, 23, offset)
+            reply += self.running[offset:offset + length]
+        elif op == b"\x01\x11":
+            length, offset = _struct.unpack_from("<HI", payload, 22)
+            self.running[offset:offset + length] = payload[28:28 + length]
+            if offset == self.drop_data_at:
+                return []
+        elif op == b"\x01\x12":
+            reply[:3] = self.reject
+            if not any(self.reject):
+                self.stored = bytes(self.running)
+        return [(_MODULE.VS_MOD_OP_CNF, "AA:BB:CC:DD:EE:FF",
+                 frame[:ETH_HDR + 6] + bytes(reply))]
+
+
+class TestRejectedPibWrite(TestCase):
+    """A rejected write stays readable until the restart but is not stored."""
+
+    MAC = "AA:BB:CC:DD:EE:FF"
+
+    def setUp(self) -> None:
+        self.adapter = _FakeQca()
+        self.hp = HomeplugAV("eth0")
+        self.hp._mark_chipset(self.MAC, "qualcomm")
+        for target, value in (("_send_recv", self.adapter.send_recv),
+                              ("_open_hpav", MagicMock()), ("_open_mx", MagicMock()),
+                              ("_pib_size", lambda _mac: _MODULE.QCA_PIB_SIZE)):
+            patcher = patch.object(self.hp, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        sleeper = patch("time.sleep")
+        sleeper.start()
+        self.addCleanup(sleeper.stop)
+
+    def _qos(self) -> str:
+        return self.hp.query_device_states([self.MAC])[self.MAC]["qos"]
+
+    def _stored_qos(self) -> int:
+        return _struct.unpack_from("<H", self.adapter.stored, _MODULE.QCA_QOS_OFFSET)[0]
+
+    def test_state_shows_the_stored_value(self) -> None:
+        self.assertFalse(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.assertNotEqual(bytes(self.adapter.running), self.adapter.stored)
+        self.assertEqual(self._qos(), "internet")
+
+    def test_retry_writes_again_instead_of_reporting_success(self) -> None:
+        self.assertFalse(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.assertFalse(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.adapter.reject = bytes(3)
+        self.assertTrue(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.assertEqual(self._stored_qos(), 0xFA41)
+        self.assertEqual(self._qos(), "gaming")
+
+    def test_next_write_does_not_store_the_rejected_change(self) -> None:
+        self.assertFalse(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.adapter.reject = bytes(3)
+        self.assertTrue(self.hp.set_led(self.MAC, False))
+        self.assertEqual(self._stored_qos(), 0x0000)
+        self.assertEqual(self.adapter.stored[_MODULE.QCA_LED_OFFSETS[0]], 0x01)
+
+    def test_write_broken_off_before_the_close(self) -> None:
+        self.adapter.drop_data_at = 2 * _MODULE.QCA_PIB_CHUNK
+        self.assertFalse(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.assertNotEqual(bytes(self.adapter.running), self.adapter.stored)
+        self.assertEqual(self._qos(), "internet")
+
+    def test_restart_ends_the_correction(self) -> None:
+        self.assertFalse(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.adapter.restart()
+        self.assertEqual(self._qos(), "internet")
+        # Another tool stores the same value later: it is real now.
+        for image in (self.adapter.running, stored := bytearray(self.adapter.stored)):
+            _struct.pack_into("<H", image, _MODULE.QCA_QOS_OFFSET, 0xFA41)
+        self.adapter.stored = bytes(stored)
+        self.assertEqual(self._qos(), "gaming")
+
+
 class TestQcaPibChecksum(TestCase):
     """qca_pib_set_byte maintains both XOR checksums per the (o % 4) rule."""
 

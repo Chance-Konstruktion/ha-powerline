@@ -220,7 +220,7 @@ Settings → Devices & Services → Add Integration → "Powerline"
 > *Parameter Information Block*. We change them exactly the way the vendor app
 > does — a **read-modify-write of the adapter's own PIB** carrying the universal
 > open checksum — verified byte-identical to tpPLC on two adapters, so it applies
-> safely (a rejected write is detected and reverted, never half-applied). Details
+> safely (a rejected write is detected and never stored). Details
 > in [`PROTOCOL.md` §9](PROTOCOL.md#9--qualcomm-qca--av500--implemented--verified).
 
 > 🔀 **Got G.hn adapters instead of HomePlug?** G.hn (e.g. devolo Magic, Zyxel

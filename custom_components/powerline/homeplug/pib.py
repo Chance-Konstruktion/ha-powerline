@@ -26,6 +26,12 @@ class QcaPibMixin:
     # flip the bytes that change, and write it back — frames byte-identical to
     # tpPLC, confirmed applied on two different AV500s. A rejected write is
     # detected via the close status and reverts the entity (never a brick).
+    #
+    # The data frames change the running PIB before the close is checked. After
+    # a rejected close the adapter serves the new bytes until it restarts, but
+    # has not stored them. _qca_read_pib therefore puts the stored values back,
+    # or the entity would show the rejected setting and the next write would
+    # store it along with its own change.
 
     def _qca_read_chunk(self, dst: bytes, mac: str, offset: int,
                         clen: int) -> bytes | None:
@@ -67,7 +73,23 @@ class QcaPibMixin:
                 return None
             pib += chunk[:clen]
             offset += clen
+        key = mac.upper()
+        refused = self._pib_refused.get(key, {})
+        served = [o for o, (_, new) in refused.items() if o < size and pib[o] == new]
+        for o in served:
+            pib[o] = refused[o][0]
+        if not served:                     # the adapter has restarted since
+            self._pib_refused.pop(key, None)
+        self._pib_last_read[key] = bytes(pib)
         return bytes(pib)
+
+    def _note_refused(self, mac: str, pib: bytes) -> None:
+        """Remember which bytes of ``pib`` the adapter serves but did not store."""
+        key = mac.upper()
+        before = self._pib_last_read.get(key, b"")
+        if len(before) == len(pib):
+            self._pib_refused.setdefault(key, {}).update(
+                {o: (old, new) for o, (old, new) in enumerate(zip(before, pib)) if old != new})
 
     def _qca_mod_send(self, dst: bytes, mac: str, payload: bytes) -> bytes | None:
         """Send a module-op frame; return the 0xA0B1 response payload or None."""
@@ -128,6 +150,7 @@ class QcaPibMixin:
             struct.pack_into("<I", hdr, 24, offset)
             if not self._qca_mod_ack(dst, mac, bytes(hdr) + pib[offset:offset + clen]):
                 _LOGGER.debug("QCA PIB write: no ack at 0x%04X from %s", offset, mac)
+                self._note_refused(mac, pib)
                 return False
             offset += clen
 
@@ -148,8 +171,10 @@ class QcaPibMixin:
         # change. Treat a non-zero status as a real failure.
         applied = close_resp[:3] == b"\x00\x00\x00"
         if applied:
+            self._pib_refused.pop(mac.upper(), None)
             _LOGGER.info("QCA write applied on %s (close ok)", mac)
         else:
+            self._note_refused(mac, pib)
             _LOGGER.warning("QCA write REJECTED by %s: close status %s "
                             "(adapter refused to apply the PIB; try power-cycling "
                             "it, and disable power saving first)",
