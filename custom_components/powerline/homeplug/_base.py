@@ -34,6 +34,9 @@ class _HomeplugBase:
         # state and rate code must branch per MAC — never on one global guess.
         self._chipset_by_mac: dict[str, str] = {}
         self._led_success_macs: set[str] = set()
+        # Adapters that explicitly refused the last write (as opposed to
+        # staying silent). Every control command clears its adapter first.
+        self._write_rejected: set[str] = set()
         # Monotonic time of the last confirmed Broadcom LED write per adapter.
         # A second Apply immediately afterwards can hit firmware commit busy time.
         self._led_last_success: dict[str, float] = {}

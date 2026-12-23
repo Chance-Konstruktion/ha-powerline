@@ -133,6 +133,8 @@ payload : ParamID            (2 bytes LE)
           NumElements        (2 bytes LE)
           Value              (OctetsPerElement × NumElements)
 confirm : 0xA059 with empty payload = success
+          0xA069 = refused: reason (1 byte), version (1 byte) and
+          MMTYPE (2 bytes LE) of the refused request
 ```
 
 ---

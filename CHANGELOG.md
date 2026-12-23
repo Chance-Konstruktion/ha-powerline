@@ -16,6 +16,10 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
   ist, und der Diagnosetext führt den Ersatz-Koordinator nicht mehr als Station. Im
   Diagnose-Export werden auch Netzkennung und Adressen eines Nachbarnetzes vollständig
   maskiert. Gilt ebenso für die ESPHome-Sonde.
+- **Abgelehnte Einstellungen gelten nicht mehr als gesetzt (Broadcom).** Lehnt ein
+  Adapter das Schalten von LED, Energiesparen oder QoS mit einer Fehlerantwort
+  (0xA069) ab, meldete Home Assistant trotzdem Erfolg. Jetzt bleibt der bisherige
+  Zustand stehen, und das Protokoll nennt die Ablehnung.
 
 ## [261217] - 2026-12-17
 
