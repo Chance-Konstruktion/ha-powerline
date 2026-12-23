@@ -129,6 +129,7 @@ Settings → Devices & Services → Add Integration → "Powerline"
 | Adapter / Chipset | Status & rates | LED | Power Save · QoS |
 |---|:---:|:---:|:---:|
 | TP-Link **AV1000** / TL-PA7017 — Broadcom BCM60355 | ✅ **verified** | ✅ **verified** | ✅ **verified** |
+| TP-Link **TL-PA7017P** · **TL-PA7019P** *(reported)* | ✅ *(user-reported working)* | ❔ *(not yet confirmed)* | ❔ *(not yet confirmed)* |
 | Other **Broadcom** (MEDIAXTREAM) adapters | ⚠️ *(not hardware-verified)* | ⚠️ *(expected)* | ⚠️ *(expected)* |
 | Qualcomm **QCA7420** (AV500-class) | ✅ **verified** | ✅ **verified** *(via PIB)* | ✅ **verified** *(via PIB)* |
 | Netgear **Powerline AV500** / XAV5602 — Qualcomm QCA7420 | ✅ **verified** | ✅ **verified** | ✅ **verified** *(via PIB)* |
@@ -155,6 +156,11 @@ Settings → Devices & Services → Add Integration → "Powerline"
 > TX/RX rates and LED on/off confirmed by the reporter. No further status
 > dropouts were reported after fix `261007`. Power saving and QoS remain
 > unverified. See [GitHub #109](https://github.com/Chance-Konstruktion/ha-powerline/issues/109).
+
+> 🟨 **TP-Link TL-PA7017P and TL-PA7019P (user-reported):** reported as working
+> with this integration. Hardware revision, chipset and the individual controls
+> are not confirmed yet. TP-Link has sold different chipsets under the same model
+> name, so results can differ between revisions. See [GitHub #129](https://github.com/Chance-Konstruktion/ha-powerline/issues/129).
 
 > **FRITZ!Powerline 1220E** — Two units running firmware `3.1.0.0-39` (as
 > reported by the AVM app) showed online status, TX/RX rates and individual
