@@ -20,6 +20,10 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
   Adapter das Schalten von LED, Energiesparen oder QoS mit einer Fehlerantwort
   (0xA069) ab, meldete Home Assistant trotzdem Erfolg. Jetzt bleibt der bisherige
   Zustand stehen, und das Protokoll nennt die Ablehnung.
+- **„Alle LEDs an/aus“ zeigt nach einer Ablehnung den echten Zustand.** Lehnt ein
+  Adapter das Schalten ausdrücklich ab, behält sein LED-Schalter den bisherigen
+  Zustand, wie beim einzelnen Schalten. Bleibt nur die Bestätigung aus, gilt weiter
+  der gewünschte Zustand, weil QCA-Adapter dann oft trotzdem geschaltet haben.
 
 ## [261217] - 2026-12-17
 

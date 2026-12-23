@@ -132,6 +132,8 @@ class ControlMixin:
                 ok = data[ETH_HDR + 6] == 0x00
                 _LOGGER.info("INT LED %s on %s: %s", "ON" if on else "OFF",
                              mac, "ok" if ok else f"status 0x{data[ETH_HDR + 6]:02x}")
+                if not ok:
+                    self._write_rejected.add(mac.upper())
                 return ok
         return False
 

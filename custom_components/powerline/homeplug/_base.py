@@ -82,6 +82,10 @@ class _HomeplugBase:
         if mac:
             self._chipset_by_mac[mac.upper()] = chipset
 
+    def write_rejected(self, mac: str) -> bool:
+        """True if the adapter explicitly refused the last write."""
+        return mac.upper() in self._write_rejected
+
     def set_raw_frame_capture(self, enabled: bool) -> None:
         """Enable a bounded in-memory window of received response frames."""
         with self._lock:
