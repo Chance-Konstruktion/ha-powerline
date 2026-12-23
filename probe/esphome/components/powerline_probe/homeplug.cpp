@@ -208,6 +208,7 @@ std::vector<Station> parse_discover_cnf(const uint8_t *d, size_t n) {
       break;
     Station s;
     s.mac = mac_at(d + off);
+    s.tei = d[off + 6];
     s.same_network = d[off + 7] == 1;
     off += 12;
     out.push_back(s);
@@ -589,11 +590,16 @@ void Engine::discover(double timeout_s, std::vector<Device> &out_devices, std::v
     send_recv(ETHERTYPE_HPAV, frame, ms, nullptr, -1, [&](uint16_t mmtype, const Mac &src, const uint8_t *d, size_t n) {
       if (mmtype != CC_DISCOVER_LIST_CNF)
         return;
-      devices.setdefault(src);
+      // The Ethernet source that answered our broadcast is the adapter on
+      // this LAN: positive local-membership evidence (discovery.py step 1).
+      // It keeps any same_network a previous response already gave it.
+      Device &responder = devices.setdefault(src);
+      responder.local_responder = true;
       for (const Station &sta : parse_discover_cnf(d, n)) {
         Device &dv = devices.setdefault(sta.mac);
-        dv.has_same_network = true;
-        dv.same_network = sta.same_network;
+        dv.same_network = sta.same_network ? Device::SameNet::TRUE_ : Device::SameNet::FALSE_;
+        dv.has_tei = true;
+        dv.tei = sta.tei;
       }
     });
   }
@@ -608,6 +614,7 @@ void Engine::discover(double timeout_s, std::vector<Device> &out_devices, std::v
                 chipset_ = Chip::BROADCOM;
                 mark_chipset(src, Chip::BROADCOM);
                 Device &dv = devices.setdefault(src);
+                dv.broadcom_discovered = true;
                 MxDiscover info;
                 if (parse_mx_discover_cnf(d, n, info)) {
                   if (!info.hfid.empty())
@@ -1307,10 +1314,19 @@ std::string Engine::discover_json(const std::vector<Device> &devices, const std:
     json_str(o, d.firmware_ver);
     o += ", \"tx_rate\": " + std::to_string(d.tx_rate);
     o += ", \"rx_rate\": " + std::to_string(d.rx_rate);
-    if (d.has_same_network) {
-      o += ", \"same_network\": ";
-      json_bool(o, d.same_network);
-    }
+    // membership.py decides by these markers which adapters are ours, so the
+    // probe has to report them just like the Python discovery does.
+    if (d.local_responder)
+      o += ", \"_local_responder\": true";
+    if (d.broadcom_discovered)
+      o += ", \"_broadcom_discovered\": true";
+    o += ", \"same_network\": ";
+    if (d.same_network == Device::SameNet::UNKNOWN)
+      o += "null";
+    else
+      json_bool(o, d.same_network == Device::SameNet::TRUE_);
+    if (d.has_tei)
+      o += ", \"tei\": " + std::to_string(d.tei);
     if (d.has_interface) {
       o += ", \"_interface\": ";
       json_str(o, d.interface);
