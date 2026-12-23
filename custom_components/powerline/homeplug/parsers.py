@@ -49,11 +49,35 @@ def parse_mx_discover_cnf(data: bytes) -> dict | None:
         "hfid": hfid,
     }
 
+def mx_nw_record_size(payload: bytes) -> int:
+    """Length of one network record in a Network Info.CNF payload (19 or 17).
+
+    The documented layout has 19-byte records, then one 6-byte backup CCo MAC
+    per network, then only zero padding. Anything that does not fit it is read
+    with the older 17-byte records followed by a station list.
+    """
+    num_nw = payload[0] if payload else 0
+    end = 1 + 19 * num_nw
+    if (num_nw and len(payload) >= end
+            and not any(payload[end + 6 * num_nw:])
+            # network kind (0-1) and station status (0-2) of every record
+            and all(payload[p + 16] <= 1 and payload[p + 18] <= 2
+                    for p in range(1, end, 19))):
+        return 19
+    return 17
+
 def parse_mx_nw_info_cnf(data: bytes) -> dict:
     """Parse MEDIAXTREAM Network Info.CNF (0xa029) from 0x8912.
 
-    Based on pla-util wiki get-network-info:
-      NumNetworks(1) + [NID(7)+SNID(1)+TEI(1)+Role(1)+CCo_MAC(6)+...] +
+    Documented layout (pla-util wiki get-network-info, mediaxtream-dissector):
+      NumNetworks(1) + [NID(7)+SNID(1)+TEI(1)+Role(1)+CCo_MAC(6)+
+      NetworkKind(1)+NumCoordinatingNetworks(1)+Status(1)] +
+      [Backup_CCo_MAC(6)] per network
+    There is no station list in it. Status 0 marks the network the adapter has
+    joined, the others are only within range.
+
+    Other layout, see mx_nw_record_size():
+      NumNetworks(1) + [NID(7)+SNID(1)+TEI(1)+Role(1)+CCo_MAC(6)+...(1)] +
       NumStations(1) + [STA_MAC(6)+TEI(1)+Bridge_MAC(6)+TX(2LE)+RX(2LE)]
     """
     result = {"networks": [], "stations": []}
@@ -66,23 +90,29 @@ def parse_mx_nw_info_cnf(data: bytes) -> dict:
         return result
 
     num_nw = payload[0]; p = 1
-    for _ in range(num_nw):
-        if p + 17 > len(payload):
+    record_size = mx_nw_record_size(payload)
+    for i in range(num_nw):
+        if p + record_size > len(payload):
             break
         nid = payload[p:p+7].hex()
         snid = payload[p+7]
         tei = payload[p+8]
         role = payload[p+9]
         cco_mac = mac_to_str(payload[p+10:p+16])
-        # Byte 16 may be security level or backup CCo flag
-        p += 17
-        result["networks"].append({
+        network = {
             "nid": nid, "snid": snid, "tei": tei,
             "role": role, "cco_mac": cco_mac
-        })
+        }
+        if record_size == 19:
+            network["status"] = payload[p+18]
+            backup = payload[1 + 19 * num_nw + 6 * i:][:6]
+            if len(backup) == 6 and any(backup):
+                network["backup_cco_mac"] = mac_to_str(backup)
+        p += record_size
+        result["networks"].append(network)
         _LOGGER.debug("  Net: NID=%s CCo=%s Role=%d", nid, cco_mac, role)
 
-    if p >= len(payload):
+    if record_size == 19 or p >= len(payload):
         return result
 
     # Normally a station count byte follows network blocks.
@@ -390,6 +420,7 @@ __all__ = [
     "parse_discover_cnf",
     "parse_mx_discover_cnf",
     "parse_mx_get_param_cnf",
+    "mx_nw_record_size",
     "parse_mx_nw_info_cnf",
     "parse_mx_nw_stats_cnf",
     "parse_mx_status_ind",

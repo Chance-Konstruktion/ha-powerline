@@ -671,6 +671,8 @@ class DiscoveryMixin:
                     continue
                 info = parse_mx_nw_info_cnf(data)
                 for nw in info.get("networks", []):
+                    if nw.get("status"):
+                        continue  # not joined: a neighbour's network in range
                     cco = (nw.get("cco_mac") or "").upper()
                     if cco and cco != "00:00:00:00:00:00":
                         self._cco_by_mac[src.upper()] = cco

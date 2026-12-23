@@ -10,6 +10,12 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
   gespeichert hat er sie nicht. Ein zweiter QoS-Versuch meldete deshalb Erfolg, ohne
   etwas zu schreiben, und die nächste LED- oder Energiesparänderung hätte die
   abgelehnte Einstellung mitgespeichert. Jetzt zählt der gespeicherte Stand.
+- **Richtiger Koordinator trotz Nachbarnetz (Broadcom).** Sah ein Adapter ein zweites
+  Netz, nannte die Topologie einen unsinnigen Koordinator, weil die Netzeinträge zwei
+  Byte zu kurz gelesen wurden. Jetzt zählt nur das Netz, in dem der Adapter Mitglied
+  ist, und der Diagnosetext führt den Ersatz-Koordinator nicht mehr als Station. Im
+  Diagnose-Export werden auch Netzkennung und Adressen eines Nachbarnetzes vollständig
+  maskiert. Gilt ebenso für die ESPHome-Sonde.
 
 ## [261217] - 2026-12-17
 

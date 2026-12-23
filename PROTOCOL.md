@@ -94,7 +94,7 @@ Module codes for `VS_RD_MOD` / `VS_WR_MOD`: `VS_MODULE_MAC = 1<<0`, `VS_MODULE_P
 
 The MEDIAXTREAM Ethernet header is 14 bytes and its MME header is 9 bytes
 (§3), so the response payload begins at absolute frame offset **23**. The first
-payload byte is `NumNetworks`; each network record is 17 bytes:
+payload byte is `NumNetworks`; each network record is 19 bytes:
 
 | Absolute frame offset | Field | Length |
 |---|---|---:|
@@ -103,11 +103,20 @@ payload byte is `NumNetworks`; each network record is 17 bytes:
 | `32` | TEI | 1 byte |
 | `33` | Role | 1 byte |
 | `34:40` | CCo MAC | 6 bytes |
-| `40` | Security level / backup-CCo flag | 1 byte |
+| `40` | Network kind (0 in-home, 1 access) | 1 byte |
+| `41` | Number of coordinating networks | 1 byte |
+| `42` | Station status (0 joined, 1 and 2 not joined) | 1 byte |
 
-Further network records repeat in 17-byte increments. These are the offsets
-used by `parse_mx_nw_info_cnf()` and by the diagnostics redactor; the NID and
-CCo MAC occupy the exact byte ranges above, not offsets relative to the payload.
+Further network records repeat in 19-byte increments. After the last record
+follows one 6-byte backup CCo MAC per network (all zero: none), then zero
+padding; there is no station list. Adapters also list networks that are merely
+in range, so only the record with status 0 names the adapter's own CCo.
+Source: `serock/pla-util` (wiki) and `serock/mediaxtream-dissector`.
+
+These are the offsets used by `parse_mx_nw_info_cnf()` and by the diagnostics
+redactor; the NID and CCo MAC occupy the exact byte ranges above, not offsets
+relative to the payload. A response that does not fit this layout is still read
+as 17-byte records followed by a station list (`mx_nw_record_size()`).
 
 ### Get Parameter (`0xA05C`)
 ```
