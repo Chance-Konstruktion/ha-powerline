@@ -408,3 +408,26 @@ def test_a029_station_list_variants_leave_no_plaintext_mac():
         for mac in macs:
             assert mac.hex() not in frame_hex, label
         assert "MEDIAXTREAM A029 opaque station-list tail" in exported["redactions"], label
+
+
+def test_a029_second_network_record_is_masked_whole():
+    """The documented 19-byte records: no byte of a neighbour's NID survives."""
+    from custom_components.powerline.diagnostics import _safe_raw_frames
+
+    source = bytes.fromhex("02504c420001")
+    own_nid, other_nid = bytes.fromhex("a1b2c3d4e5f603"), bytes.fromhex("d1d2d3d4d5d6d7")
+    own_cco, other_cco = bytes.fromhex("02504c420003"), bytes.fromhex("e1e2e3e4e5e6")
+    frame = (
+        source + source + bytes.fromhex("8912" "0229a00000" "001f8401") + bytes((2,))
+        + own_nid + bytes((7, 14, 4)) + own_cco + bytes((0, 0, 0))
+        + other_nid + bytes(3) + other_cco + bytes((0, 0, 1)) + bytes(12)
+    )
+    hp = SimpleNamespace(
+        raw_frame_snapshot=lambda: ({"timestamp": 1.0, "frame": frame},)
+    )
+    exported = _safe_raw_frames(hp, {"02:50:4C:42:00:01": "adapter_01"}, [])
+    safe = bytes.fromhex(exported["frames_by_adapter"]["adapter_01"][0]["frame_hex"])
+    # Second record: NID at 43, SNID/TEI/role at 50, CCo at 53, then the flags.
+    # With 17-byte records the end of the NID (48, 49) and of the CCo (57) stayed.
+    assert safe[48:50] + safe[57:58] != frame[48:50] + frame[57:58]
+    assert safe[50:53] == frame[50:53] and safe[59:62] == frame[59:62]

@@ -1,6 +1,7 @@
 """Unit tests for MEDIAXTREAM parser edge-cases."""
 
 from unittest import TestCase
+from unittest.mock import patch
 
 from custom_components.powerline import homeplug as _MODULE
 
@@ -159,6 +160,41 @@ class TestMediaXtreamParsing(TestCase):
         self.assertEqual(2, len(parsed["stations"]))
         self.assertEqual("B0:19:21:F5:DB:A7", parsed["stations"][0]["mac"])
         self.assertEqual("AA:BB:CC:DD:EE:FF", parsed["stations"][1]["mac"])
+
+    # Documented layout: 19-byte records, one backup CCo MAC per network, padding.
+    OWN_NET = bytes.fromhex("a1b2c3d4e5f603" "070e04" "02504c000003" "000000")
+    OTHER_NET = bytes.fromhex("11223344556677" "000000" "02504c990001" "000001")
+    BACKUP = bytes.fromhex("02504c000002")
+
+    @staticmethod
+    def _nw_info(payload: bytes) -> bytes:
+        header = bytes.fromhex("02504c0000fe" "02504c000001" "8912" "0229a00000" "001f8401")
+        return (header + payload).ljust(60, b"\x00")
+
+    def test_parse_mx_nw_info_cnf_backup_cco_is_not_a_station(self) -> None:
+        parsed = parse_mx_nw_info_cnf(self._nw_info(b"\x01" + self.OWN_NET + self.BACKUP))
+        self.assertEqual([], parsed["stations"])
+        self.assertEqual("02:50:4C:00:00:03", parsed["networks"][0]["cco_mac"])
+        self.assertEqual("02:50:4C:00:00:02", parsed["networks"][0]["backup_cco_mac"])
+
+    def test_parse_mx_nw_info_cnf_two_networks(self) -> None:
+        parsed = parse_mx_nw_info_cnf(self._nw_info(
+            b"\x02" + self.OWN_NET + self.OTHER_NET + self.BACKUP + bytes(6)))
+        self.assertEqual([], parsed["stations"])
+        self.assertEqual(
+            [("a1b2c3d4e5f603", "02:50:4C:00:00:03", 0, "02:50:4C:00:00:02"),
+             ("11223344556677", "02:50:4C:99:00:01", 1, None)],
+            [(n["nid"], n["cco_mac"], n.get("status"), n.get("backup_cco_mac"))
+             for n in parsed["networks"]])
+
+    def test_network_role_ignores_a_neighbour_network(self) -> None:
+        own, other = "02:50:4C:00:00:01", self.OTHER_NET
+        frame = self._nw_info(b"\x02" + self.OWN_NET + other + self.BACKUP + bytes(6))
+        hp = HomeplugAV("eth0")
+        devices = {own: {"mac": own}}
+        with patch.object(hp, "_send_recv", return_value=[(0xA029, own, frame)]):
+            hp._fetch_network_roles(devices)
+        self.assertEqual("02:50:4C:00:00:03", devices[own]["cco_mac"])
 
     def test_decode_phy_rate_masks_link_flag(self) -> None:
         # AV500 link (top nibble 0x8)

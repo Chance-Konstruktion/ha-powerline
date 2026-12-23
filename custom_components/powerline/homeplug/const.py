@@ -60,7 +60,11 @@ MX_GET_STATION_CNF    = 0xA04D
 # actually Set Parameter — these aliases keep older call sites working.
 MX_ACTION_REQ         = MX_SET_PARAM_REQ
 MX_ACTION_CNF         = MX_SET_PARAM_CNF
-MX_ACTION_ALT_CNF     = 0xA069  # Alternative confirmation seen on some BCM firmware
+# Error confirmation: the adapter refused the request. Payload: reason(1) +
+# version(1) and MMTYPE(2 LE) of the refused request (mediaxtream-dissector).
+# A TL-PA7017 sent it for a malformed LED write that had no effect, and 0xA059
+# for the well-formed one; it was long mistaken for a second confirmation.
+MX_ERROR_CNF          = 0xA069
 MX_STATUS_IND         = 0x6046  # Periodic status indication (TX/RX rates, every 2-5s)
 
 # Valid confirmations for Set Parameter (0xA058).
@@ -68,10 +72,9 @@ MX_STATUS_IND         = 0x6046  # Periodic status indication (TX/RX rates, every
 # so accepting it as an ACK produces false positives. 0xA019 / 0xA05D / 0xA071
 # are responses to other requests; seeing those instead of a Set Parameter CNF
 # means the adapter silently ignored our write.
-_MX_ACTION_OK = frozenset((
-    MX_SET_PARAM_CNF,   # 0xA059 - Set Parameter confirmation
-    MX_ACTION_ALT_CNF,  # 0xA069 - alternative confirmation (BCM firmware)
-))
+_MX_ACTION_OK = frozenset((MX_SET_PARAM_CNF,))  # 0xA059
+# Either answer ends the wait for a Set Parameter reply.
+_MX_ACTION_DONE = _MX_ACTION_OK | {MX_ERROR_CNF}
 _MX_APPLY_OK = frozenset((MX_APPLY_CNF,))  # 0xA021 - Apply/commit confirmation
 
 # ── Qualcomm Vendor-Specific MMEs (0x88E1 + QCA OUI 00:B0:52) ──
@@ -189,13 +192,13 @@ __all__ = [
     "ETH_MIN",
     "GIGLE_OUI",
     "HPAV_MME_HDR",
-    "MX_ACTION_ALT_CNF",
     "MX_ACTION_CNF",
     "MX_ACTION_REQ",
     "MX_APPLY_CNF",
     "MX_APPLY_REQ",
     "MX_DISCOVER_CNF",
     "MX_DISCOVER_REQ",
+    "MX_ERROR_CNF",
     "MX_GET_PARAM_CNF",
     "MX_GET_PARAM_REQ",
     "MX_GET_STATION_CNF",

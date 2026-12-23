@@ -229,6 +229,22 @@ bool parse_mx_discover_cnf(const uint8_t *d, size_t n, MxDiscover &out) {
   return true;
 }
 
+// Length of one network record: 19 bytes in the documented layout (then one
+// backup CCo MAC per network and zero padding), else 17 (see parsers.py).
+static size_t mx_nw_record_size(const uint8_t *p, size_t pn) {
+  size_t num_nw = pn > 0 ? p[0] : 0;
+  size_t end = 1 + 19 * num_nw;
+  if (num_nw == 0 || pn < end)
+    return 17;
+  for (size_t q = 1; q < end; q += 19)
+    if (p[q + 16] > 1 || p[q + 18] > 2)
+      return 17;
+  for (size_t q = end + 6 * num_nw; q < pn; q++)
+    if (p[q] != 0)
+      return 17;
+  return 19;
+}
+
 NwInfo parse_mx_nw_info_cnf(const uint8_t *d, size_t n) {
   NwInfo result;
   size_t off = ETH_HDR + MX_MME_HDR;
@@ -239,16 +255,18 @@ NwInfo parse_mx_nw_info_cnf(const uint8_t *d, size_t n) {
 
   unsigned num_nw = p[0];
   size_t q = 1;
+  const size_t record_size = mx_nw_record_size(p, pn);
   for (unsigned i = 0; i < num_nw; i++) {
-    if (q + 17 > pn)
+    if (q + record_size > pn)
       break;
     Network nw;
     nw.cco_mac = mac_at(p + q + 10);
-    q += 17;
+    nw.joined = record_size != 19 || p[q + 18] == 0;
+    q += record_size;
     result.networks.push_back(nw);
   }
 
-  if (q >= pn)
+  if (record_size == 19 || q >= pn)
     return result;
 
   size_t remaining = pn - q;
@@ -891,7 +909,7 @@ void Engine::fetch_network_roles(DevList &devices) {
                 NwInfo info = parse_mx_nw_info_cnf(d, n);
                 for (const Network &nw : info.networks) {
                   static const Mac zero = {0, 0, 0, 0, 0, 0};
-                  if (nw.cco_mac == zero)
+                  if (!nw.joined || nw.cco_mac == zero)
                     continue;
                   bool set = false;
                   for (auto &e : cco_by_mac_) {

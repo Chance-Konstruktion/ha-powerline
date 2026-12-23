@@ -10,6 +10,20 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
   gespeichert hat er sie nicht. Ein zweiter QoS-Versuch meldete deshalb Erfolg, ohne
   etwas zu schreiben, und die nächste LED- oder Energiesparänderung hätte die
   abgelehnte Einstellung mitgespeichert. Jetzt zählt der gespeicherte Stand.
+- **Richtiger Koordinator trotz Nachbarnetz (Broadcom).** Sah ein Adapter ein zweites
+  Netz, nannte die Topologie einen unsinnigen Koordinator, weil die Netzeinträge zwei
+  Byte zu kurz gelesen wurden. Jetzt zählt nur das Netz, in dem der Adapter Mitglied
+  ist, und der Diagnosetext führt den Ersatz-Koordinator nicht mehr als Station. Im
+  Diagnose-Export werden auch Netzkennung und Adressen eines Nachbarnetzes vollständig
+  maskiert. Gilt ebenso für die ESPHome-Sonde.
+- **Abgelehnte Einstellungen gelten nicht mehr als gesetzt (Broadcom).** Lehnt ein
+  Adapter das Schalten von LED, Energiesparen oder QoS mit einer Fehlerantwort
+  (0xA069) ab, meldete Home Assistant trotzdem Erfolg. Jetzt bleibt der bisherige
+  Zustand stehen, und das Protokoll nennt die Ablehnung.
+- **„Alle LEDs an/aus“ zeigt nach einer Ablehnung den echten Zustand.** Lehnt ein
+  Adapter das Schalten ausdrücklich ab, behält sein LED-Schalter den bisherigen
+  Zustand, wie beim einzelnen Schalten. Bleibt nur die Bestätigung aus, gilt weiter
+  der gewünschte Zustand, weil QCA-Adapter dann oft trotzdem geschaltet haben.
 
 ## [261217] - 2026-12-17
 

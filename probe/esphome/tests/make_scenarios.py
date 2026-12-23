@@ -74,6 +74,13 @@ def nw_block(cco):
     return bytes.fromhex("83789fb4d88b0f") + b"\x0f\x02\x04" + mac(cco) + b"\x00"
 
 
+def nw_record(nid, cco, status):
+    """One 19-byte record of the documented Network Info layout."""
+    joined = status == 0
+    return (bytes.fromhex(nid) + (b"\x07\x0e\x04" if joined else b"\x00\x00\x00")
+            + mac(cco) + bytes((0, 0, status)))
+
+
 def captured_nw_info():
     """The three real VS_NW_INFO.CNF payloads of tests/test_homeplug_parsing.py (AV1300, #108)."""
     import ast
@@ -263,6 +270,22 @@ def fallback_nwinfo():
     s.save()
 
 
+def broadcom_neighbour():
+    s = Scenario("broadcom_neighbour", "NW_INFO lists the own and a neighbour's network: the own CCo counts")
+    a, b = "02:50:4C:00:00:01", "02:50:4C:00:00:02"
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(a, 0x88E1, discover_cnf((b, True)))
+    s.on(0x8912, 0xA02C, a)
+    s.reply(a, 0x8912, mx_body(0xA02D, stats((b, 0x4223, 0x4221))))
+    own, other = nw_record("a1b2c3d4e5f603", b, 0), nw_record("11223344556677", STRANGER, 1)
+    s.on(0x8912, 0xA028, a, at=(23, "0001"))
+    s.reply(a, 0x8912, mx_body(0xA029, b"\x02" + own + other + mac(a) + bytes(6)))
+    s.on(0x8912, 0xA028, b, at=(23, "0001"))
+    s.reply(b, 0x8912, mx_body(0xA029, (b"\x01" + own + mac(a)).ljust(37, b"\x00")))
+    s.raw("call discover 2")
+    s.save()
+
+
 def fallback_qca_stats():
     s = Scenario("fallback_qca_stats", "last resort: Qualcomm VS_NW_STATS (0xA048) broadcast")
     s.on(0x88E1, 0x0014, "bcast")
@@ -299,6 +322,6 @@ def odd_strings():
 
 if __name__ == "__main__":
     for fn in (broadcom_two, passive_6046, qca_pure, qca_av1300_variants, mixed, fallback_linkstats,
-               fallback_nwinfo, fallback_qca_stats, empty, odd_strings):
+               fallback_nwinfo, broadcom_neighbour, fallback_qca_stats, empty, odd_strings):
         fn()
     print("written to", OUT)

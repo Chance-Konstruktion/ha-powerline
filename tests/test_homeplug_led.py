@@ -589,6 +589,61 @@ class TestHomeplugSetLed(TestCase):
         self.assertNotIn("may not be supported via Layer 2", joined)
 
 
+class TestBroadcomRejection(TestCase):
+    """0xA069 refuses a Set Parameter; the Apply that follows is still confirmed."""
+
+    MAC = "02:50:4C:00:00:01"
+
+    def setUp(self) -> None:
+        self.refuse = True
+        self.sent = []
+        self.hp = HomeplugAV("eth0")
+        for target, value in (("_send_recv", self._reply), ("_open_hpav", MagicMock()),
+                              ("_open_mx", MagicMock()), ("_close", MagicMock())):
+            patcher = patch.object(self.hp, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        sleeper = patch("time.sleep")
+        sleeper.start()
+        self.addCleanup(sleeper.stop)
+
+    def _reply(self, _sock, frame, *_args, **_kwargs):
+        mme = _mme_type(frame)
+        self.sent.append(mme)
+        if mme == _MODULE.MX_GET_PARAM_REQ:
+            value = bytes(200)
+            answer, payload = _MODULE.MX_GET_PARAM_CNF, b"\x01\xc8\x00" + value
+        elif mme == MX_SET_PARAM_REQ:
+            # Reason, then version and MMTYPE of the refused request.
+            answer, payload = ((0xA069, bytes.fromhex("000258a0")) if self.refuse
+                               else (MX_SET_PARAM_CNF, b""))
+        elif mme == MX_APPLY_REQ:
+            answer, payload = MX_APPLY_CNF, b""
+        else:
+            return []
+        header = b"\x02" + answer.to_bytes(2, "little") + bytes.fromhex("0000001f8401")
+        return [(answer, self.MAC, bytes(12) + b"\x89\x12" + header + payload)]
+
+    def test_refused_writes_are_failures(self) -> None:
+        for name, value in (("set_led", False), ("set_power_saving", True),
+                            ("set_qos_priority", "gaming")):
+            for chipset in ("broadcom", "unknown"):
+                with self.subTest(name=name, chipset=chipset):
+                    self.hp._chipset_by_mac = {self.MAC: chipset}
+                    self.assertFalse(getattr(self.hp, name)(self.MAC, value))
+
+    def test_refused_led_write_is_sent_once(self) -> None:
+        """Every repetition would send another Apply."""
+        self.hp._led_last_success = {self.MAC: 0.0}
+        self.hp.set_led(self.MAC, False)
+        self.assertEqual([MX_SET_PARAM_REQ, MX_SET_PARAM_REQ, MX_APPLY_REQ], self.sent)
+
+    def test_accepted_write_after_a_refusal(self) -> None:
+        self.hp.set_led(self.MAC, False)
+        self.refuse = False
+        self.assertTrue(self.hp.set_led(self.MAC, False))
+
+
 class TestQcaQos(TestCase):
     """QCA QoS write maintains the XOR checksums to match tpPLC byte-for-byte."""
 

@@ -175,6 +175,7 @@ class QcaPibMixin:
             _LOGGER.info("QCA write applied on %s (close ok)", mac)
         else:
             self._note_refused(mac, pib)
+            self._write_rejected.add(mac.upper())
             _LOGGER.warning("QCA write REJECTED by %s: close status %s "
                             "(adapter refused to apply the PIB; try power-cycling "
                             "it, and disable power saving first)",

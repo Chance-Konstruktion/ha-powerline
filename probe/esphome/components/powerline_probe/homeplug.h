@@ -103,6 +103,7 @@ struct Station {
 
 struct Network {
   Mac cco_mac;
+  bool joined = true;  // false: a network that is merely in range
 };
 
 struct NwInfo {
