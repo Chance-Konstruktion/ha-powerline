@@ -428,6 +428,50 @@ const CASES = {
     assert.doesNotMatch(card.shadowRoot.html, /class="error"|NaN/);
   },
 
+  async all_backend_text_is_escaped(env) {
+    const evil = '<img src=x onerror="alert(1)">';
+    const evilNode = {
+      ...node(A, evil), model: evil, firmware: evil, manufacturer: evil, chipset: evil,
+      role: evil, membership: evil, last_update: evil,
+    };
+    const evilEdge = {
+      ...edge(A, B, 500), link_quality: evil, timestamp: evil,
+    };
+    const hass = fakeHass({
+      nodes: [evilNode, node(B)],
+      edges: [evilEdge],
+      analysis: {
+        worst_link: { ...evilEdge, source: A, destination: B, average_rate: 500 },
+        most_unstable_link: { ...evilEdge, source: A, destination: B, instability: 0.5 },
+        offline_adapters: { length: evil },
+        new_adapters: [A],
+      },
+    }, { positions: { [A]: { x: 50, y: 60 } }, background: evil, icon_scale: evil, icon_style: evil });
+    hass.devices = { devA: { id: "devA", name: evil, identifiers: [["powerline", A.toLowerCase()]] } };
+    hass.entities = {
+      "select.a_qos": { entity_id: "select.a_qos", device_id: "devA", domain: "select" },
+      "switch.a_led": { entity_id: "switch.a_led", device_id: "devA", domain: "switch" },
+    };
+    hass.states = {
+      "select.a_qos": {
+        entity_id: "select.a_qos", state: "internet",
+        attributes: { friendly_name: evil, options: [evil, "internet"] },
+      },
+      "switch.a_led": {
+        entity_id: "switch.a_led", state: "on", attributes: { friendly_name: evil },
+      },
+    };
+    hass.callService = async () => {};
+    const card = await show(env, hass);
+    assert.equal(card.shadowRoot.querySelectorAll("img").length, 0, "HTML in der Karte");
+    nodeEl(card, A).fire("click");
+    await settle();
+    assert.equal(card.shadowRoot.querySelectorAll("img").length, 0, "HTML in den Details");
+    card.shadowRoot.querySelector("[data-edge]").fire("click");
+    await settle();
+    assert.equal(card.shadowRoot.querySelectorAll("img").length, 0, "HTML nach Klick");
+  },
+
   async sparse_data_renders(env) {
     // Leer, ein einzelner Adapter ohne Angaben, Nachbar, offline.
     const hass = fakeHass({ nodes: [], edges: [], analysis: {} });

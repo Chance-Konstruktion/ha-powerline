@@ -1055,24 +1055,29 @@
     _renderAnalysis() {
       const analysis = (this._topology && this._topology.analysis) || {};
       const parts = [];
-      if (analysis.worst_link && analysis.worst_link.average_rate > 0) {
-        const w = analysis.worst_link;
+      const worst = analysis.worst_link;
+      const worstRate = worst ? Number(worst.average_rate) : NaN;
+      if (worst && Number.isFinite(worstRate) && worstRate > 0) {
         parts.push(
           `<span>🐢 ${this._t("analysis_worst")}: ${this._escape(
-            `${this._nodeName(w.source)} ↔ ${this._nodeName(w.destination)}`
-          )} (${w.average_rate} Mbit/s)</span>`
+            `${this._nodeName(worst.source)} ↔ ${this._nodeName(worst.destination)}`
+          )} (${this._escape(worstRate)} Mbit/s)</span>`
         );
       }
-      if (analysis.most_unstable_link) {
-        const u = analysis.most_unstable_link;
+      const unstable = analysis.most_unstable_link;
+      const instability = unstable ? Number(unstable.instability) : NaN;
+      if (unstable && Number.isFinite(instability)) {
         parts.push(
           `<span>📉 ${this._t("analysis_unstable")}: ${this._escape(
-            `${this._nodeName(u.source)} ↔ ${this._nodeName(u.destination)}`
-          )} (±${Math.round(u.instability * 100)}%)</span>`
+            `${this._nodeName(unstable.source)} ↔ ${this._nodeName(unstable.destination)}`
+          )} (±${Math.round(instability * 100)}%)</span>`
         );
       }
-      if (analysis.offline_adapters && analysis.offline_adapters.length) {
-        parts.push(`<span>🔴 ${this._t("analysis_offline")}: ${analysis.offline_adapters.length}</span>`);
+      const offlineCount = Array.isArray(analysis.offline_adapters)
+        ? analysis.offline_adapters.length
+        : 0;
+      if (offlineCount) {
+        parts.push(`<span>🔴 ${this._t("analysis_offline")}: ${offlineCount}</span>`);
       }
       return parts.length ? `<div class="analysis">${parts.join("")}</div>` : "";
     }
