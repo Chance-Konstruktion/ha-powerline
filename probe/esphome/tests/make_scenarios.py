@@ -389,6 +389,16 @@ def sw_ver_wrong_src():
     s.save()
 
 
+def sw_ver_mmv0():
+    s = Scenario("sw_ver_mmv0", "VS_SW_VER retries with MMV 0 after MMV 1 stays silent")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(QA, 0x88E1, discover_cnf((QB, True)))
+    s.on(0x88E1, 0xA000, QA, at=(14, "00"))
+    s.reply(QA, 0x88E1, "0001a000b05200310a332e312e302e302d3339")
+    s.raw("call discover 2")
+    s.save()
+
+
 def empty():
     s = Scenario("empty", "nothing answers")
     s.raw("call discover 1")
@@ -424,6 +434,6 @@ if __name__ == "__main__":
     for fn in (broadcom_two, passive_6046, passive_6046_keeps_queried, qca_and_silent, qca_pure,
                qca_av1300_variants, mixed, fallback_linkstats,
                fallback_nwinfo, broadcom_neighbour, fallback_qca_stats, empty,
-               short_station_list, odd_strings, phy_rate_flag, bad_param_reply, bad_sw_ver, sw_ver_wrong_src):
+               short_station_list, odd_strings, phy_rate_flag, bad_param_reply, bad_sw_ver, sw_ver_wrong_src, sw_ver_mmv0):
         fn()
     print("written to", OUT)

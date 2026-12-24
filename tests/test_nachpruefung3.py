@@ -71,3 +71,7 @@ def test_probe_bad_sw_ver_matches_python(host_test):
 
 def test_probe_sw_ver_ignores_wrong_source(host_test):
     _probe_scenario(host_test, "sw_ver_wrong_src")
+
+
+def test_probe_sw_ver_retries_mmv0_after_silence(host_test):
+    _probe_scenario(host_test, "sw_ver_mmv0")

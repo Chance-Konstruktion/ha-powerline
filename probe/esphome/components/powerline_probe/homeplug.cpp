@@ -1041,15 +1041,24 @@ void Engine::fetch_device_info(DevList &devices) {
 
     if (cs == Chip::QUALCOMM || cs == Chip::UNKNOWN) {
       if (devices.find(mac)->firmware_ver.empty()) {
-        Bytes frame = build_qca_frame(mac, src_mac_, VS_SW_VER_REQ);
-        send_recv(ETHERTYPE_HPAV, frame, 1500, &mac, -1,
-                  [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
-                    if (mmtype != VS_SW_VER_CNF)
-                      return;
-                    std::string ver;
-                    if (parse_vs_sw_ver_cnf(d, n, 1, ver))
-                      devices.find(mac)->firmware_ver = ver;
-                  });
+        auto query_sw_ver = [&](uint8_t mmv) {
+          Bytes frame = mmv == 1 ? build_qca_frame(mac, src_mac_, VS_SW_VER_REQ)
+                                 : build_qca_vs0_frame(mac, src_mac_, VS_SW_VER_REQ, nullptr, 0);
+          bool heard = false;
+          send_recv(ETHERTYPE_HPAV, frame, 1500, &mac, -1,
+                    [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
+                      if (mmtype != VS_SW_VER_CNF)
+                        return;
+                      heard = true;
+                      std::string ver;
+                      if (parse_vs_sw_ver_cnf(d, n, mmv, ver) && devices.find(mac)->firmware_ver.empty())
+                        devices.find(mac)->firmware_ver = ver;
+                    });
+          return heard;
+        };
+        // Like avm_info.query: MMV 0 only after MMV 1 stayed completely silent.
+        if (!query_sw_ver(1) && devices.find(mac)->firmware_ver.empty())
+          query_sw_ver(0);
       }
     }
   }

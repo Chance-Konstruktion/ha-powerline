@@ -67,6 +67,7 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 - **ESPHome-Sonde: kaputte Parameterantworten liefern keine geratenen Werte.** Eine Antwort mit falscher Länge ergibt keinen Modell- oder Firmwarenamen mehr aus Restbytes.
 - **ESPHome-Sonde: abgeschnittene oder falsch aufgebaute Firmware-Antworten ergeben keinen Firmwaretext mehr.** Ein Nutzer sieht statt geratener Bruchstücke höchstens eine leere Firmware-Angabe.
 - **ESPHome-Sonde: Firmware-Antworten fremder Stationen werden ignoriert.** Die Sonde übernimmt ein VS_SW_VER nur noch vom gefragten Adapter, nicht mehr von einem anderen Teilnehmer.
+- **ESPHome-Sonde fragt die Firmware auch mit MMV 0 ab.** Bleibt die übliche Anfrage unbeantwortet, holt die Sonde die Firmware nach, wie es die Integration schon tut.
 
 ## [261217] - 2026-12-17
 
