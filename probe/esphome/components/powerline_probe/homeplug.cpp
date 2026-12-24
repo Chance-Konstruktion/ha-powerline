@@ -1082,10 +1082,10 @@ bool Engine::qca_read_chunk(const Mac &mac, uint32_t offset, uint32_t clen, Byte
             [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
               if (mmtype != VS_MOD_OP_CNF || got)
                 return;
+              if (n < ETH_HDR + 6 + 27)
+                return;  // a cut-short confirmation has no payload
               const uint8_t *pl = d + ETH_HDR + 6;  // after MMV + MMTYPE + OUI
               size_t pn = n - (ETH_HDR + 6);
-              if (pn < 27)
-                return;
               if (le32(pl + 23) != offset)
                 return;
               size_t take = std::min<size_t>(clen, pn - 27);
