@@ -195,8 +195,9 @@ def parse_mx_get_param_cnf(data: bytes) -> bytes:
         end = 3 + octets * num
         if end <= len(payload):
             return payload[3:end]
-    # Fallback: best-effort, skip the 3-byte header.
-    return payload[3:]
+    # A bad header or a value cut short yields no data: payload[3:] would be
+    # whatever happens to follow. Callers treat empty as "no value".
+    return b""
 
 #: Bit 11 of a rate field is a flag, not part of the rate (#121). Kept for diagnostics.
 RATE_CAPABILITY_FLAG = 0x0800
