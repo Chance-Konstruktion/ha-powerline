@@ -30,6 +30,7 @@
   // legend and edges use, so the history trend line always matches the tiers
   // shown in the legend (> 700 / 400–700 / 150–400 / < 150).
   function rateColor(rate) {
+    if (!(rate > 0)) return QUALITY_COLORS.unknown;
     if (rate > 700) return QUALITY_COLORS.green;
     if (rate >= 400) return QUALITY_COLORS.yellow;
     if (rate >= 150) return QUALITY_COLORS.orange;
@@ -1194,7 +1195,10 @@
           for (let i = 1; i < seg.length; i++) {
             const a = seg[i - 1];
             const b = seg[i];
-            const color = rateColor((a.avg + b.avg) / 2);
+            const color =
+              a.avg > 0 && b.avg > 0
+                ? rateColor((a.avg + b.avg) / 2)
+                : QUALITY_COLORS.unknown;
             svgParts.push(
               `<line x1="${x(a.t).toFixed(1)}" y1="${y(a.avg).toFixed(1)}"` +
                 ` x2="${x(b.t).toFixed(1)}" y2="${y(b.avg).toFixed(1)}"` +

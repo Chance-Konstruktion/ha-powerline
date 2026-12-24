@@ -383,6 +383,16 @@ const CASES = {
     assert.equal(card.shadowRoot.querySelector("[data-select]"), select, "offenes Auswahlmenü wurde ersetzt");
   },
 
+  async history_zero_rate_is_unknown(env) {
+    const hass = fakeHass({ nodes: [node(A), node(B)], edges: [edge(A, B, 0)], analysis: {} });
+    const card = await show(env, hass);
+    const line = card._renderSparkline([{ t: 100, avg: 0 }, { t: 200, avg: 0 }]);
+    assert.match(line, /stroke="#9e9e9e"/);
+    assert.doesNotMatch(line, /stroke="#8e24aa"/);
+    const dot = card._renderSparkline([{ t: 100, avg: 0 }]);
+    assert.match(dot, /fill="#9e9e9e"/);
+  },
+
   async edges_are_keyboard_reachable(env) {
     const hass = fakeHass({
       nodes: [node(A, "Adapter A"), node(B, "Adapter B")],
