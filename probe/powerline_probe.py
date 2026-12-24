@@ -21,6 +21,7 @@ import argparse
 import hmac
 import json
 import logging
+import math
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -42,6 +43,11 @@ def load_homeplug(homeplug_dir: Path):
     import homeplug  # noqa: PLC0415 - path is only known at runtime
 
     return homeplug
+
+
+def _valid_mac(mac: str) -> bool:
+    clean = mac.replace(":", "").replace("-", "").replace(" ", "")
+    return len(clean) == 12 and all(c in "0123456789abcdefABCDEF" for c in clean)
 
 
 def links_as_list(plc_links: dict) -> list:
@@ -68,6 +74,8 @@ class Probe:
                 "interface": self.hp.interface}
 
     def discover(self, timeout: float) -> dict:
+        if math.isnan(timeout):
+            raise ValueError("timeout must not be NaN")
         timeout = min(max(timeout, MIN_TIMEOUT), MAX_TIMEOUT)
         with self.lock:
             devices = self.hp.discover(timeout)
@@ -75,6 +83,9 @@ class Probe:
         return {"devices": devices, "plc_links": links}
 
     def states(self, macs: list[str]) -> dict:
+        for mac in macs:
+            if not _valid_mac(mac):
+                raise ValueError(f"invalid MAC address: {mac}")
         with self.lock:
             return self.hp.query_device_states(macs)
 
@@ -98,9 +109,9 @@ def make_handler(probe: Probe):
             if not probe.authorized(self.headers.get("Authorization")):
                 self._send(401, {"error": "unauthorized"})
                 return
-            url = urlparse(self.path)
-            query = parse_qs(url.query)
             try:
+                url = urlparse(self.path)
+                query = parse_qs(url.query)
                 if url.path == "/v1/info":
                     self._send(200, probe.info())
                 elif url.path == "/v1/discover":

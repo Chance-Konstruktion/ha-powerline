@@ -19,6 +19,7 @@ already has them (tests/test_homeplug_parsing.py, tests/test_av1300.py).
 """
 from __future__ import annotations
 
+import random
 import struct
 from pathlib import Path
 
@@ -343,6 +344,130 @@ def fallback_qca_stats():
     s.save()
 
 
+def phy_rate_flag():
+    s = Scenario("phy_rate_flag", "NW_STATS peer records with bit 11 set: rate is the low 11 bits")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(BA, 0x88E1, discover_cnf((BB, True)))
+    s.on(0x8912, 0xA02C, BA)
+    s.reply(BA, 0x8912, mx_body(0xA02D, stats((BA, 0x683C, 0x682C), (BB, 0x683C, 0x682C))))
+    s.on(0x8912, 0xA02C, BB)
+    s.reply(BB, 0x8912, mx_body(0xA02D, stats((BB, 0x683C, 0x682C), (BA, 0x68F4, 0x40F4))))
+    s.raw("call discover 2")
+    s.save()
+
+
+def bad_param_reply():
+    s = Scenario("bad_param_reply", "Get Parameter replies with a bad or cut-short header yield no value")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(BA, 0x88E1, discover_cnf((BB, True)))
+    s.on(0x8912, 0xA05C, BA, at=(23, "0100"))
+    s.reply(BA, 0x8912, mx_body(0xA05D, param(0, 1, b"BADMODEL")))
+    s.on(0x8912, 0xA05C, BA, at=(23, "2500"))
+    s.reply(BA, 0x8912, mx_body(0xA05D, bytes([1, 40, 0]) + b"BADFW"))
+    s.raw("call discover 2")
+    s.save()
+
+
+def bad_sw_ver():
+    s = Scenario("bad_sw_ver", "VS_SW_VER confirmations with a cut-short body or bad header yield no firmware")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(QA, 0x88E1, discover_cnf((QB, True)))
+    s.on(0x88E1, 0xA000, QA)
+    s.reply(QA, 0x88E1, hpav_body(0xA001, b"\x00\x00\x0bMA", vs=True))
+    s.on(0x88E1, 0xA000, QB)
+    s.reply(QB, 0x88E1, "0101a0010000b05200000b" + "MAC-QCA7420".encode().hex() + "0000")
+    s.raw("call discover 2")
+    s.save()
+
+
+def sw_ver_wrong_src():
+    s = Scenario("sw_ver_wrong_src", "a VS_SW_VER confirmation from another station is ignored")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(QA, 0x88E1, discover_cnf((QB, True)))
+    s.on(0x88E1, 0xA000, QA, at=(14, "01"))
+    s.reply(STRANGER, 0x88E1, hpav_body(0xA001, b"\x00\x00\x0bBOGUS-VER11", vs=True))
+    s.raw("call discover 2")
+    s.save()
+
+
+def sw_ver_mmv0():
+    s = Scenario("sw_ver_mmv0", "VS_SW_VER retries with MMV 0 after MMV 1 stays silent")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(QA, 0x88E1, discover_cnf((QB, True)))
+    s.on(0x88E1, 0xA000, QA, at=(14, "00"))
+    s.reply(QA, 0x88E1, "0001a000b05200310a332e312e302e302d3339")
+    s.raw("call discover 2")
+    s.save()
+
+
+def fritz_avm_state():
+    s = Scenario("fritz_avm_state", "AVM FRITZ!Powerline PIB: AVM-sized PIB uses AVM LED offsets and no power-saving guess")
+    fritz = "5C:49:79:11:22:33"
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(fritz, 0x88E1, discover_cnf())
+    s.on(0x88E1, 0xA038, fritz)
+    s.reply(fritz, 0x88E1,
+            "0139a0000000b052000052000001788862a27e690a00000f0a0000000000" + mac(fritz).hex() + "12" + "00" * 44 + struct.pack("<II", 124, 140).hex())
+    s.raw("call discover 2")
+    s.raw(f"pib {fritz} 2644 00")
+    s.raw(f"pibset {fritz} 1f2b 42")
+    s.raw(f"pibset {fritz} 21ea 01")
+    s.raw(f"call states {fritz}")
+    s.save()
+
+
+def _mutate(rng, body):
+    raw = bytearray.fromhex(body)
+    mode = rng.randrange(4)
+    if mode == 0:
+        raw = raw[:rng.randint(1, len(raw))]
+    elif mode == 1:
+        for _ in range(rng.randint(1, 4)):
+            raw[rng.randrange(len(raw))] ^= 1 << rng.randrange(8)
+    elif mode == 2:
+        raw = bytearray(rng.randrange(256) for _ in range(rng.randint(1, min(48, len(raw) + 8))))
+    else:
+        n = rng.randint(0, min(16, len(raw)))
+        raw = raw[:n] + bytearray(rng.randrange(256) for _ in range(rng.randint(1, 8)))
+    return raw.hex()
+
+
+def fuzz_frames():
+    rng = random.Random(20261224)
+    s = Scenario("fuzz_frames", "fixed-seed cut-short, bit-flipped and random replies")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(BA, 0x88E1, _mutate(rng, discover_cnf((BB, True))))
+    s.reply(BB, 0x88E1, _mutate(rng, discover_cnf((BA, True), (STRANGER, False))))
+    s.on(0x8912, 0xA070, "bcast")
+    s.reply(BA, 0x8912, _mutate(rng, mx_discover_cnf(1, "TL-PA7017")))
+    s.on(0x8912, 0xA02C, BA)
+    s.reply(BA, 0x8912, _mutate(rng, mx_body(0xA02D, stats((BA, 0x683C, 0x682C), (BB, 0x4223, 0x4221)))))
+    s.on(0x8912, 0xA02C, BB)
+    s.reply(BB, 0x8912, _mutate(rng, mx_body(0xA02D, stats((BB, 0x683C, 0x682C), (BA, 0x81A6, 0x8112)))))
+    s.on(0x88E1, 0xA038, BA)
+    s.reply(BA, 0x88E1, _mutate(rng, hpav_body(0xA039, bytes.fromhex("0139a0000000b052000052000001788862a27e690a") + bytes(30), vs=True)))
+    s.on(0x88E1, 0xA038, BB)
+    s.reply(BB, 0x88E1, _mutate(rng, hpav_body(0xA039, bytes(rng.randrange(256) for _ in range(64)), vs=True)))
+    for adapter in (BA, BB):
+        s.on(0x88E1, 0xA000, adapter)
+        s.reply(adapter, 0x88E1, _mutate(rng, hpav_body(0xA001, b"\x00\x00\x0bMAC-QCA7420\x00\x00", vs=True)))
+    s.on(0x8912, 0xA05C, BA, at=(23, "0100"))
+    s.reply(BA, 0x8912, _mutate(rng, mx_body(0xA05D, param(1, 12, b"TL-PA7017 KI"))))
+    s.on(0x8912, 0xA05C, BB, at=(23, "2500"))
+    s.reply(BB, 0x8912, _mutate(rng, mx_body(0xA05D, param(1, 8, b"fw 1.2.3"))))
+    s.on(0x8912, 0xA028, "any", at=(23, "0001"))
+    s.reply(BA, 0x8912, _mutate(rng, mx_body(0xA029, b"\x01" + nw_block(BA))))
+    s.on(0x88E1, 0xA048, "bcast")
+    s.reply(BA, 0x88E1, _mutate(rng, hpav_body(0xA049, bytes([2]) + mac(BB) + struct.pack("<HH", 150, 120), vs=True)))
+    s.on(0x88E1, 0xA0B0, BA)
+    s.reply(BA, 0x88E1, _mutate(rng, hpav_body(0xA0B1, bytes(16), vs=True)))
+    s.on(0x88E1, 0xA0B0, BB)
+    s.reply(BB, 0x88E1, _mutate(rng, hpav_body(0xA0B1, bytes(30), vs=True)))
+    s.raw("call discover 2")
+    s.raw(f"call states {BA},{BB}")
+    s.save()
+
+
 def empty():
     s = Scenario("empty", "nothing answers")
     s.raw("call discover 1")
@@ -378,6 +503,6 @@ if __name__ == "__main__":
     for fn in (broadcom_two, passive_6046, passive_6046_keeps_queried, qca_and_silent, qca_pure,
                qca_av1300_variants, mixed, fallback_linkstats,
                fallback_nwinfo, broadcom_neighbour, fallback_qca_stats, empty,
-               short_station_list, odd_strings):
+               short_station_list, odd_strings, phy_rate_flag, bad_param_reply, bad_sw_ver, sw_ver_wrong_src, sw_ver_mmv0, fritz_avm_state, fuzz_frames):
         fn()
     print("written to", OUT)

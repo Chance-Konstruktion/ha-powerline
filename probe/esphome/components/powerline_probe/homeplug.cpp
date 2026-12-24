@@ -101,6 +101,14 @@ static std::string strip_nul_then_ws(const std::string &in) {
   return out.substr(ob, oe - ob);
 }
 
+static const size_t MAX_CACHE_ENTRIES = 128;
+
+template <typename T> static void bounded_push(std::vector<T> &v, const T &value) {
+  if (v.size() >= MAX_CACHE_ENTRIES)
+    v.erase(v.begin());
+  v.push_back(value);
+}
+
 const char *chip_name(Chip c) {
   switch (c) {
     case Chip::BROADCOM:
@@ -190,10 +198,8 @@ Bytes build_mx_frame(const Mac &dst, const Mac &src, uint16_t mmtype, uint8_t se
 // ===========================================================================
 
 int decode_phy_rate(uint16_t raw) {
-  // Bit 11 marks a rated PLC capability, not a measured link rate -> 0.
-  if (raw & 0x0800)
-    return 0;
-  return raw & 0x0FFF;
+  // Bits 11-15 are flags, the rate is the low 11 bits (parsers.py).
+  return raw & 0x07FF;
 }
 
 std::vector<Station> parse_discover_cnf(const uint8_t *d, size_t n) {
@@ -336,12 +342,14 @@ Bytes parse_mx_get_param_cnf(const uint8_t *d, size_t n) {
     return Bytes();
   unsigned octets = p[0];
   unsigned num = le16(p + 1);
-  if ((octets == 1 || octets == 2 || octets == 4) && num > 0 && num <= 2000) {
-    size_t end = 3 + static_cast<size_t>(octets) * num;
-    if (end <= pn)
-      return Bytes(p + 3, p + end);
-  }
-  return Bytes(p + 3, p + pn);
+  if (octets != 1 && octets != 2 && octets != 4)
+    return Bytes();
+  if (num == 0 || num > 2000)
+    return Bytes();
+  size_t end = 3 + static_cast<size_t>(octets) * num;
+  if (end > pn)
+    return Bytes();
+  return Bytes(p + 3, p + end);
 }
 
 std::vector<Station> parse_mx_nw_stats_cnf(const uint8_t *d, size_t n) {
@@ -499,6 +507,24 @@ uint8_t Engine::next_seq() {
   return s;
 }
 
+bool Engine::budget_left() const { return static_cast<int32_t>(deadline_ms_ - t_->now_ms()) > 0; }
+
+Engine::InfoCacheEntry *Engine::find_info_cache(const Mac &m) {
+  for (auto &e : info_cache_)
+    if (e.mac == m)
+      return &e;
+  return nullptr;
+}
+
+bool Engine::info_attempted(const Mac &m) const {
+  return std::find(info_attempted_.begin(), info_attempted_.end(), m) != info_attempted_.end();
+}
+
+void Engine::mark_info_attempted(const Mac &m) {
+  if (!info_attempted(m))
+    bounded_push(info_attempted_, m);
+}
+
 Chip Engine::mac_chipset(const Mac &m) const {
   for (auto &e : chipset_by_mac_)
     if (e.first == m)
@@ -513,7 +539,7 @@ void Engine::mark_chipset(const Mac &m, Chip c) {
       return;
     }
   }
-  chipset_by_mac_.push_back({m, c});
+  bounded_push(chipset_by_mac_, {m, c});
 }
 
 // _send_recv: send, then collect until the deadline. Frames not from
@@ -628,6 +654,7 @@ void Engine::discover(double timeout_s, std::vector<Device> &out_devices, std::v
               });
   }
 
+  deadline_ms_ = t_->now_ms() + 18000;  // DISCOVERY_RATE_BUDGET
   fetch_rates(devices, links);        // Step 3
   fetch_device_info(devices);         // Step 4
   fetch_network_roles(devices);       // Step 5
@@ -690,6 +717,8 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
   // Q: Qualcomm VS_NW_INFO (0xA038)
   bool qca = false;
   for (const Mac &mac : snapshot()) {
+    if (!budget_left())
+      break;
     Bytes frame = build_qca_frame(mac, src_mac_, VS_NW_INFO_REQ);
     send_recv(ETHERTYPE_HPAV, frame, 1500, &mac, VS_NW_INFO_CNF,
               [&](uint16_t mmtype, const Mac &src, const uint8_t *d, size_t n) {
@@ -780,6 +809,8 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
 
   // A: MX NW_STATS (0xA02C), unicast to each non-QCA adapter
   for (const Mac &mac : snapshot()) {
+    if (!budget_left())
+      break;
     if (mac_chipset(mac) == Chip::QUALCOMM)
       continue;
     Bytes frame = build_mx_frame(mac, src_mac_, MX_NW_STATS_REQ, next_seq());
@@ -829,6 +860,8 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
   }
   if (found)
     return true;
+  if (!budget_left())
+    return found;
 
   if (!found) {
     Bytes frame = build_mx_frame(BROADCAST_MAC, src_mac_, MX_NW_STATS_REQ, next_seq());
@@ -843,9 +876,13 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
   }
   if (found)
     return true;
+  if (!budget_left())
+    return found;
 
   // B: MX LINK_STATS (0xA032), unicast
   for (const Mac &mac : snapshot()) {
+    if (!budget_left())
+      break;
     Bytes frame = build_mx_frame(mac, src_mac_, MX_LINK_STATS_REQ, next_seq());
     send_recv(ETHERTYPE_MEDIAXTREAM, frame, 2000, nullptr, -1,
               [&](uint16_t mmtype, const Mac &src, const uint8_t *d, size_t n) {
@@ -858,9 +895,13 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
   }
   if (found)
     return true;
+  if (!budget_left())
+    return found;
 
   // C: MX GET_STATION_INFO (0xA04C), unicast
   for (const Mac &mac : snapshot()) {
+    if (!budget_left())
+      break;
     Bytes frame = build_mx_frame(mac, src_mac_, MX_GET_STATION_REQ, next_seq());
     send_recv(ETHERTYPE_MEDIAXTREAM, frame, 2000, nullptr, -1,
               [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
@@ -870,6 +911,8 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
   }
   if (found)
     return true;
+  if (!budget_left())
+    return found;
 
   // D: MX NW_INFO (0xA028), unicast; E: broadcast
   static const uint8_t nw_info_payload[2] = {0x00, 0x01};
@@ -882,17 +925,23 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
       apply_station(src, sta, false);
   };
   for (const Mac &mac : snapshot()) {
+    if (!budget_left())
+      break;
     Bytes frame = build_mx_frame(mac, src_mac_, MX_NW_INFO_REQ, next_seq(), nw_info_payload, 2);
     send_recv(ETHERTYPE_MEDIAXTREAM, frame, 2000, nullptr, -1, nw_info_handler);
   }
   if (found)
     return true;
+  if (!budget_left())
+    return found;
   {
     Bytes frame = build_mx_frame(BROADCAST_MAC, src_mac_, MX_NW_INFO_REQ, next_seq(), nw_info_payload, 2);
     send_recv(ETHERTYPE_MEDIAXTREAM, frame, 3000, nullptr, -1, nw_info_handler);
   }
   if (found)
     return true;
+  if (!budget_left())
+    return found;
 
   // F: Qualcomm VS_NW_STATS (0xA048) on 0x88E1, broadcast (fallback)
   {
@@ -922,11 +971,13 @@ void Engine::fetch_network_roles(DevList &devices) {
   for (auto &dv : devices.v)
     macs.push_back(dv.mac);
   for (const Mac &mac : macs) {
+    if (!budget_left())
+      break;
     if (mac_chipset(mac) == Chip::QUALCOMM)
       continue;
     if (std::find(roles_attempted_.begin(), roles_attempted_.end(), mac) != roles_attempted_.end())
       continue;
-    roles_attempted_.push_back(mac);
+    bounded_push(roles_attempted_, mac);
     Bytes frame = build_mx_frame(mac, src_mac_, MX_NW_INFO_REQ, next_seq(), payload, 2);
     send_recv(ETHERTYPE_MEDIAXTREAM, frame, 1500, nullptr, -1,
               [&](uint16_t mmtype, const Mac &src, const uint8_t *d, size_t n) {
@@ -945,7 +996,7 @@ void Engine::fetch_network_roles(DevList &devices) {
                     }
                   }
                   if (!set)
-                    cco_by_mac_.push_back({src, nw.cco_mac});
+                    bounded_push(cco_by_mac_, {src, nw.cco_mac});
                 }
               });
   }
@@ -959,60 +1010,145 @@ void Engine::fetch_network_roles(DevList &devices) {
   }
 }
 
+// vs_sw_ver confirmation body as avm_info.parse_confirmation/version_text:
+// only a complete, printable version of the declared length counts.
+static bool parse_vs_sw_ver_cnf(const uint8_t *d, size_t n, uint8_t mmv, std::string &out) {
+  if (mmv > 1)
+    return false;
+  size_t base = ETH_HDR + 3 + (mmv == 1 ? 2 : 0);
+  if (n < base + 6)
+    return false;
+  if (d[14] != mmv || d[15] != 0x01 || d[16] != 0xA0)
+    return false;
+  if (mmv == 1 && d[17] != 0)
+    return false;
+  if (d[base] != 0x00 || d[base + 1] != 0xB0 || d[base + 2] != 0x52 || d[base + 3] != 0)
+    return false;
+  size_t body = base + 4;
+  size_t bn = n - body;
+  if (bn < 2)
+    return false;
+  size_t ver_len = d[body + 1];
+  if (ver_len == 0 || ver_len > bn - 2)
+    return false;
+  size_t end = ver_len;
+  while (end > 0 && d[body + 2 + end - 1] == 0)
+    end--;
+  if (end == 0)
+    return false;
+  for (size_t i = 0; i < end; i++) {
+    uint8_t c = d[body + 2 + i];
+    if (c < 32 || c > 126)
+      return false;
+  }
+  size_t b = 0, e = end;
+  while (b < e && d[body + 2 + b] == ' ')
+    b++;
+  while (e > b && d[body + 2 + e - 1] == ' ')
+    e--;
+  if (b == e)
+    return false;
+  out.assign(reinterpret_cast<const char *>(d + body + 2 + b), e - b);
+  return true;
+}
+
 void Engine::fetch_device_info(DevList &devices) {
+  static const uint32_t DEVICE_INFO_MAX_AGE_MS = 3600000;
+  const uint32_t now = t_->now_ms();
   std::vector<Mac> macs;
   for (auto &dv : devices.v)
     macs.push_back(dv.mac);
   for (const Mac &mac : macs) {
+    Device *dev = devices.find(mac);
+    InfoCacheEntry *known = find_info_cache(mac);
+    bool reused = false;
+    if (known != nullptr && static_cast<uint32_t>(now - known->at_ms) < DEVICE_INFO_MAX_AGE_MS) {
+      if (dev->model.empty())
+        dev->model = known->model;
+      if (dev->firmware_ver.empty())
+        dev->firmware_ver = known->firmware_ver;
+      reused = true;
+    }
     Chip cs = mac_chipset(mac);
+    bool skip = info_attempted(mac) && !dev->firmware_ver.empty() &&
+                (!dev->model.empty() || cs != Chip::BROADCOM);
+    if (!skip) {
+      if (!budget_left())
+        break;
+      mark_info_attempted(mac);
 
-    if (cs == Chip::BROADCOM || cs == Chip::UNKNOWN) {
-      // MX Get Parameter: manufacturer HFID -> model
-      if (devices.find(mac)->model.empty()) {
-        uint8_t pl[2] = {PARAM_MANUFACTURER_HFID & 0xFF, PARAM_MANUFACTURER_HFID >> 8};
-        Bytes frame = build_mx_frame(mac, src_mac_, MX_GET_PARAM_REQ, next_seq(), pl, 2);
-        send_recv(ETHERTYPE_MEDIAXTREAM, frame, 1500, nullptr, -1,
-                  [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
-                    if (mmtype != MX_GET_PARAM_CNF)
-                      return;
-                    Bytes val = parse_mx_get_param_cnf(d, n);
-                    std::string s = strip_nul_then_ws(ascii_ignore(val.data(), val.size()));
-                    if (!s.empty())
-                      devices.find(mac)->model = s;
-                  });
+      if (cs == Chip::BROADCOM || cs == Chip::UNKNOWN) {
+        // MX Get Parameter: manufacturer HFID -> model
+        if (dev->model.empty()) {
+          uint8_t pl[2] = {PARAM_MANUFACTURER_HFID & 0xFF, PARAM_MANUFACTURER_HFID >> 8};
+          Bytes frame = build_mx_frame(mac, src_mac_, MX_GET_PARAM_REQ, next_seq(), pl, 2);
+          send_recv(ETHERTYPE_MEDIAXTREAM, frame, 1500, nullptr, -1,
+                    [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
+                      if (mmtype != MX_GET_PARAM_CNF)
+                        return;
+                      Bytes val = parse_mx_get_param_cnf(d, n);
+                      std::string s = strip_nul_then_ws(ascii_ignore(val.data(), val.size()));
+                      if (!s.empty())
+                        dev->model = s;
+                    });
+        }
+        // MX Get Parameter: user HFID -> firmware/name
+        if (dev->firmware_ver.empty()) {
+          uint8_t pl[2] = {PARAM_USER_HFID & 0xFF, PARAM_USER_HFID >> 8};
+          Bytes frame = build_mx_frame(mac, src_mac_, MX_GET_PARAM_REQ, next_seq(), pl, 2);
+          send_recv(ETHERTYPE_MEDIAXTREAM, frame, 1500, nullptr, -1,
+                    [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
+                      if (mmtype != MX_GET_PARAM_CNF)
+                        return;
+                      Bytes val = parse_mx_get_param_cnf(d, n);
+                      std::string s = strip_nul_then_ws(ascii_ignore(val.data(), val.size()));
+                      if (!s.empty())
+                        dev->firmware_ver = s;
+                    });
+        }
       }
-      // MX Get Parameter: user HFID -> firmware/name
-      if (devices.find(mac)->firmware_ver.empty()) {
-        uint8_t pl[2] = {PARAM_USER_HFID & 0xFF, PARAM_USER_HFID >> 8};
-        Bytes frame = build_mx_frame(mac, src_mac_, MX_GET_PARAM_REQ, next_seq(), pl, 2);
-        send_recv(ETHERTYPE_MEDIAXTREAM, frame, 1500, nullptr, -1,
-                  [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
-                    if (mmtype != MX_GET_PARAM_CNF)
-                      return;
-                    Bytes val = parse_mx_get_param_cnf(d, n);
-                    std::string s = strip_nul_then_ws(ascii_ignore(val.data(), val.size()));
-                    if (!s.empty())
-                      devices.find(mac)->firmware_ver = s;
-                  });
+
+      if (cs == Chip::QUALCOMM || cs == Chip::UNKNOWN) {
+        if (dev->firmware_ver.empty()) {
+          auto query_sw_ver = [&](uint8_t mmv) {
+            Bytes frame = mmv == 1 ? build_qca_frame(mac, src_mac_, VS_SW_VER_REQ)
+                                   : build_qca_vs0_frame(mac, src_mac_, VS_SW_VER_REQ, nullptr, 0);
+            bool heard = false;
+            send_recv(ETHERTYPE_HPAV, frame, 1500, &mac, -1,
+                      [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
+                        if (mmtype != VS_SW_VER_CNF)
+                          return;
+                        heard = true;
+                        std::string ver;
+                        if (parse_vs_sw_ver_cnf(d, n, mmv, ver) && dev->firmware_ver.empty())
+                          dev->firmware_ver = ver;
+                      });
+            return heard;
+          };
+          // Like avm_info.query: MMV 0 only after MMV 1 stayed completely silent.
+          if (!query_sw_ver(1) && dev->firmware_ver.empty())
+            query_sw_ver(0);
+        }
       }
     }
-
-    if (cs == Chip::QUALCOMM || cs == Chip::UNKNOWN) {
-      if (devices.find(mac)->firmware_ver.empty()) {
-        Bytes frame = build_qca_frame(mac, src_mac_, VS_SW_VER_REQ);
-        send_recv(ETHERTYPE_HPAV, frame, 1500, nullptr, -1,
-                  [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
-                    if (mmtype != VS_SW_VER_CNF)
-                      return;
-                    size_t off = ETH_HDR + HPAV_MME_HDR + 3;
-                    if (n > off + 3 && d[off] == 0) {
-                      size_t ver_len = d[off + 2];
-                      size_t avail = n - (off + 3);
-                      devices.find(mac)->firmware_ver =
-                          rstrip_nul(ascii_ignore(d + off + 3, std::min(ver_len, avail)));
-                    }
-                  });
+    if (!dev->firmware_ver.empty()) {
+      InfoCacheEntry *entry = find_info_cache(mac);
+      uint32_t at = (reused && entry != nullptr) ? entry->at_ms : now;
+      std::string model = !dev->model.empty() ? dev->model : (entry != nullptr ? entry->model : "");
+      if (entry == nullptr) {
+        bounded_push(info_cache_, {mac, at, model, dev->firmware_ver});
+      } else {
+        entry->at_ms = at;
+        entry->model = model;
+        entry->firmware_ver = dev->firmware_ver;
       }
+    }
+    known = find_info_cache(mac);
+    if (known != nullptr) {
+      if (dev->model.empty())
+        dev->model = known->model;
+      if (dev->firmware_ver.empty())
+        dev->firmware_ver = known->firmware_ver;
     }
   }
 }
@@ -1020,6 +1156,16 @@ void Engine::fetch_device_info(DevList &devices) {
 // ---------------------------------------------------------------------------
 //  state queries (state.py, pib.py read path, av1300.py read path)
 // ---------------------------------------------------------------------------
+
+static bool is_fritz_mac(const Mac &m) {
+  static const char *const prefixes[] = {"5C:49:79", "F0:B0:14", "9C:C7:A6", "38:10:D5",
+                                         "C0:25:06", "E0:28:6D", "00:04:0E"};
+  std::string text = mac_to_str(m);
+  for (const char *prefix : prefixes)
+    if (text.compare(0, 8, prefix) == 0)
+      return true;
+  return false;
+}
 
 // Module-op read (0xA0B0, op 0x0100) of one PIB chunk.
 bool Engine::qca_read_chunk(const Mac &mac, uint32_t offset, uint32_t clen, Bytes &out) {
@@ -1035,10 +1181,10 @@ bool Engine::qca_read_chunk(const Mac &mac, uint32_t offset, uint32_t clen, Byte
             [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
               if (mmtype != VS_MOD_OP_CNF || got)
                 return;
+              if (n < ETH_HDR + 6 + 27)
+                return;  // a cut-short confirmation has no payload
               const uint8_t *pl = d + ETH_HDR + 6;  // after MMV + MMTYPE + OUI
               size_t pn = n - (ETH_HDR + 6);
-              if (pn < 27)
-                return;
               if (le32(pl + 23) != offset)
                 return;
               size_t take = std::min<size_t>(clen, pn - 27);
@@ -1058,6 +1204,7 @@ uint32_t Engine::pib_size(const Mac &mac) {
     if (e.first == mac)
       return e.second;
   uint32_t size = QCA_PIB_SIZE;
+  bool conclusive = true;
   for (uint32_t candidate : {AV1300_PIB_SIZE, AVM_PIB_SIZE}) {
     if (candidate <= QCA_PIB_SIZE)
       continue;
@@ -1068,7 +1215,13 @@ uint32_t Engine::pib_size(const Mac &mac) {
       break;
     }
   }
-  pib_size_by_mac_.push_back({mac, size});
+  if (size == QCA_PIB_SIZE && conclusive) {
+    // Only remember the generic size when the adapter actually answered
+    // inside it; a silent adapter is probed again next time.
+    conclusive = pib_readable(mac, QCA_PIB_SIZE - 16);
+  }
+  if (conclusive)
+    bounded_push(pib_size_by_mac_, {mac, size});
   return size;
 }
 
@@ -1121,6 +1274,17 @@ static const struct {
 
 std::vector<std::pair<std::string, DeviceState>> Engine::query_states(const std::vector<std::string> &macs) {
   tx_failed_ = false;
+  auto is_fritz = [&](const Mac &m) {
+    if (is_fritz_mac(m))
+      return true;
+    InfoCacheEntry *entry = find_info_cache(m);
+    if (entry == nullptr)
+      return false;
+    std::string fw = entry->firmware_ver;
+    for (auto &c : fw)
+      c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return fw.find("FRITZ") != std::string::npos || fw.find("AVM") != std::string::npos;
+  };
   std::vector<std::pair<std::string, DeviceState>> states;
   std::vector<std::pair<std::string, Mac>> qca_macs, mx_macs;
   for (const std::string &s : macs) {
@@ -1164,6 +1328,10 @@ std::vector<std::pair<std::string, DeviceState>> Engine::query_states(const std:
         for (uint32_t o : QCA_LED_OFFSETS)
           samples.push_back({o, 0});
         samples.push_back({QCA_POWERSAVE_PROBE, 0});
+        if (size == AVM_PIB_SIZE && is_fritz(mac)) {
+          samples.push_back({0x1F0B, 0});
+          samples.push_back({0x1F13, 0});
+        }
       }
       samples.push_back({QCA_QOS_OFFSET, 0});
       samples.push_back({QCA_QOS_OFFSET + 1, 0});
@@ -1186,6 +1354,15 @@ std::vector<std::pair<std::string, DeviceState>> Engine::query_states(const std:
             all1 = false;
         }
         st.led = all0 ? Tri::TRUE_ : (all1 ? Tri::FALSE_ : Tri::NONE);
+      } else if (size == AVM_PIB_SIZE && is_fritz(mac)) {
+        static const uint32_t FRITZ_LED_OFFSETS[7] = {0x1ED3, 0x1EFB, 0x1F03, 0x1F0B,
+                                                      0x1F13, 0x1F1B, 0x1F23};
+        bool plausible = true;
+        for (uint32_t o : FRITZ_LED_OFFSETS)
+          if (at(o) != 0x00 && at(o) != 0x01)
+            plausible = false;
+        if (plausible)
+          st.led = at(FRITZ_LED_OFFSETS[0]) == 0x00 ? Tri::TRUE_ : Tri::FALSE_;
       } else {
         bool plausible = true;
         for (uint32_t o : QCA_LED_OFFSETS)
@@ -1215,6 +1392,8 @@ std::vector<std::pair<std::string, DeviceState>> Engine::query_states(const std:
             all_off = false;
         }
         st.power_saving = all_on ? Tri::TRUE_ : (all_off ? Tri::FALSE_ : Tri::NONE);
+      } else if (size == AVM_PIB_SIZE && is_fritz(mac)) {
+        st.power_saving = Tri::NONE;
       } else {
         st.power_saving = at(QCA_POWERSAVE_PROBE) == 0x01 ? Tri::TRUE_ : Tri::FALSE_;
       }

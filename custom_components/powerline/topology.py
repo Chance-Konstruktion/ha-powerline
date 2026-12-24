@@ -351,6 +351,8 @@ class TopologyManager:
 
     @staticmethod
     def _link_quality(average_rate: int) -> str:
+        if average_rate <= 0:
+            return "unknown"
         if average_rate > 700:
             return "green"
         if average_rate >= 400:

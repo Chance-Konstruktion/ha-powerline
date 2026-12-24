@@ -24,7 +24,7 @@ import http.server  # noqa: E402,F401
 
 sys.path.insert(0, str(ROOT / "custom_components" / "powerline"))
 import homeplug  # noqa: E402
-from homeplug import _base  # noqa: E402
+from homeplug import _base, avm_info, discovery  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("powerline_probe", ROOT / "probe" / "powerline_probe.py")
 powerline_probe = importlib.util.module_from_spec(_spec)
@@ -106,6 +106,8 @@ def main(path):
     w = World()
     fake_time = types.SimpleNamespace(monotonic=lambda: w.now, sleep=lambda s: None)
     _base.time = fake_time
+    discovery.time = fake_time
+    avm_info.time = fake_time
     hp = homeplug.HomeplugAV("fake0")
 
     def open_socket(self, ethertype, retries=2):

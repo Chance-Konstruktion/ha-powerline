@@ -36,4 +36,4 @@ def test_topology_card(name):
 
 
 def test_all_cases_are_collected():
-    assert len(NAMES) == 10
+    assert len(NAMES) == 15

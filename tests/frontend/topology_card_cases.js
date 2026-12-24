@@ -342,6 +342,173 @@ const CASES = {
     assert.ok(last(hass.sent("powerline/topology/layout/set")).background);
   },
 
+  async poll_keeps_active_controls(env) {
+    const hass = fakeHass({ nodes: [node(A)], edges: [], analysis: {} });
+    hass.devices = {
+      devA: { id: "devA", name: "Adapter A", identifiers: [["powerline", A.toLowerCase()]] },
+    };
+    hass.entities = {
+      "switch.a_led": { entity_id: "switch.a_led", device_id: "devA", domain: "switch" },
+      "select.a_qos": { entity_id: "select.a_qos", device_id: "devA", domain: "select" },
+    };
+    hass.states = {
+      "switch.a_led": { entity_id: "switch.a_led", state: "on", attributes: { friendly_name: "Adapter A LED" } },
+      "select.a_qos": {
+        entity_id: "select.a_qos", state: "internet",
+        attributes: { friendly_name: "Adapter A QoS", options: ["internet", "gaming"] },
+      },
+    };
+    hass.callService = async () => {};
+    const card = await show(env, hass);
+    card.shadowRoot.querySelector("[data-edit-toggle]").fire("click");
+    await settle();
+    const size = card.shadowRoot.querySelector(".size-input");
+    assert.ok(size);
+    size.fire("pointerdown");
+    size.fire("focus");
+    await env.run("interval");
+    assert.equal(card.shadowRoot.querySelector(".size-input"), size, "Größenregler wurde während des Ziehens ersetzt");
+    size.fire("pointerup");
+    size.fire("change");
+    size.fire("blur");
+    await settle();
+    card.shadowRoot.querySelector("[data-edit-toggle]").fire("click");
+    await settle();
+    nodeEl(card, A).fire("click");
+    await settle();
+    const select = card.shadowRoot.querySelector("[data-select]");
+    assert.ok(select);
+    select.fire("focus");
+    await env.run("interval");
+    assert.equal(card.shadowRoot.querySelector("[data-select]"), select, "offenes Auswahlmenü wurde ersetzt");
+  },
+
+  async adapters_are_keyboard_reachable(env) {
+    const hass = fakeHass({ nodes: [node(A, "Adapter A"), node(B, "Adapter B")], edges: [], analysis: {} });
+    const card = await show(env, hass);
+    const a = nodeEl(card, A);
+    assert.equal(a.getAttribute("tabindex"), "0");
+    assert.equal(a.getAttribute("role"), "button");
+    a.fire("keydown", { key: "Enter" });
+    await settle();
+    const details = () => card.shadowRoot.html.split('class="details"')[1] || "";
+    assert.match(details(), /Adapter A/);
+    nodeEl(card, B).fire("keydown", { key: " " });
+    await settle();
+    assert.match(details(), /Adapter B/);
+  },
+
+  async malformed_backend_fields_render_safely(env) {
+    const hass = fakeHass({});
+    const card = await show(env, hass);
+    assert.match(card.shadowRoot.html, /class="empty"/);
+    assert.doesNotMatch(card.shadowRoot.html, /class="error"|NaN/);
+
+    const states = [
+      { nodes: [{ mac: A }] },
+      { nodes: [node(B)], edges: null, analysis: null },
+      { nodes: [{ name: "kaputt" }, node(A)], edges: [{ source: A }], analysis: {} },
+    ];
+    for (const topology of states) {
+      hass.topology = topology;
+      await env.run("interval");
+      assert.doesNotMatch(card.shadowRoot.html, /class="error"|NaN/);
+    }
+    assert.equal(card.shadowRoot.querySelectorAll("[data-node]").length, 1);
+    assert.match(card.shadowRoot.html, /AA:BB:CC:DD:EE:01/);
+
+    // Auch ein kaputter Verlauf (series ist keine Liste) bricht die Karte nicht ab.
+    hass.topology = { nodes: [node(A), node(B)], edges: [edge(A, B, 500)], analysis: {} };
+    await env.run("interval");
+    const originalCallWS = hass.callWS.bind(hass);
+    hass.callWS = async (msg) =>
+      msg.type === "powerline/topology/history" ? { series: "kaputt" } : originalCallWS(msg);
+    card.shadowRoot.querySelector("[data-edge]").fire("click");
+    await settle();
+    assert.doesNotMatch(card.shadowRoot.html, /class="error"|NaN/);
+  },
+
+  async all_backend_text_is_escaped(env) {
+    const evil = '<img src=x onerror="alert(1)">';
+    const evilNode = {
+      ...node(A, evil), model: evil, firmware: evil, manufacturer: evil, chipset: evil,
+      role: evil, membership: evil, last_update: evil,
+    };
+    const evilEdge = {
+      ...edge(A, B, 500), link_quality: evil, timestamp: evil,
+    };
+    const hass = fakeHass({
+      nodes: [evilNode, node(B)],
+      edges: [evilEdge],
+      analysis: {
+        worst_link: { ...evilEdge, source: A, destination: B, average_rate: 500 },
+        most_unstable_link: { ...evilEdge, source: A, destination: B, instability: 0.5 },
+        offline_adapters: { length: evil },
+        new_adapters: [A],
+      },
+    }, { positions: { [A]: { x: 50, y: 60 } }, background: evil, icon_scale: evil, icon_style: evil });
+    hass.devices = { devA: { id: "devA", name: evil, identifiers: [["powerline", A.toLowerCase()]] } };
+    hass.entities = {
+      "select.a_qos": { entity_id: "select.a_qos", device_id: "devA", domain: "select" },
+      "switch.a_led": { entity_id: "switch.a_led", device_id: "devA", domain: "switch" },
+    };
+    hass.states = {
+      "select.a_qos": {
+        entity_id: "select.a_qos", state: "internet",
+        attributes: { friendly_name: evil, options: [evil, "internet"] },
+      },
+      "switch.a_led": {
+        entity_id: "switch.a_led", state: "on", attributes: { friendly_name: evil },
+      },
+    };
+    hass.callService = async () => {};
+    const card = await show(env, hass);
+    assert.equal(card.shadowRoot.querySelectorAll("img").length, 0, "HTML in der Karte");
+    nodeEl(card, A).fire("click");
+    await settle();
+    assert.equal(card.shadowRoot.querySelectorAll("img").length, 0, "HTML in den Details");
+    card.shadowRoot.querySelector("[data-edge]").fire("click");
+    await settle();
+    assert.equal(card.shadowRoot.querySelectorAll("img").length, 0, "HTML nach Klick");
+  },
+
+  async failed_control_call_reverts(env) {
+    const hass = fakeHass({ nodes: [node(A, "Adapter A")], edges: [], analysis: {} });
+    hass.devices = {
+      devA: { id: "devA", name: "Adapter A", identifiers: [["powerline", A.toLowerCase()]] },
+    };
+    hass.entities = {
+      "switch.a_led": { entity_id: "switch.a_led", device_id: "devA", domain: "switch" },
+      "select.a_qos": { entity_id: "select.a_qos", device_id: "devA", domain: "select" },
+    };
+    hass.states = {
+      "switch.a_led": { entity_id: "switch.a_led", state: "on", attributes: { friendly_name: "Adapter A LED" } },
+      "select.a_qos": {
+        entity_id: "select.a_qos", state: "internet",
+        attributes: { friendly_name: "Adapter A QoS", options: ["internet", "gaming"] },
+      },
+    };
+    hass.callService = async () => {
+      throw new Error("abgelehnt");
+    };
+    const card = await show(env, hass);
+    nodeEl(card, A).fire("click");
+    await settle();
+    const toggle = card.shadowRoot.querySelector("[data-toggle]");
+    assert.equal(toggle.getAttribute("aria-checked"), "true");
+    toggle.fire("click");
+    await settle();
+    const toggleAfter = card.shadowRoot.querySelector("[data-toggle]");
+    assert.equal(toggleAfter.getAttribute("aria-checked"), "true", "Schalter zeigt Erfolg trotz Fehler");
+    assert.match(card.shadowRoot.html, /class="toast"/);
+
+    const select = card.shadowRoot.querySelector("[data-select]");
+    select.value = "gaming";
+    select.fire("change");
+    await settle();
+    assert.equal(select.value, "internet", "Auswahl zeigt Erfolg trotz Fehler");
+  },
+
   async sparse_data_renders(env) {
     // Leer, ein einzelner Adapter ohne Angaben, Nachbar, offline.
     const hass = fakeHass({ nodes: [], edges: [], analysis: {} });

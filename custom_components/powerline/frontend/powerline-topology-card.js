@@ -100,6 +100,7 @@
       layout_saved: "Anordnung gespeichert",
       icon_size: "Symbolgröße",
       icon_style: "Symbolstil",
+      control_failed: "Befehl fehlgeschlagen",
     },
     en: {
       role_CCo: "Coordinator",
@@ -160,6 +161,7 @@
       layout_saved: "Layout saved",
       icon_size: "Icon size",
       icon_style: "Icon style",
+      control_failed: "Command failed",
     },
   };
 
@@ -294,6 +296,8 @@
       this._layoutLoaded = false;
       this._editing = false; // "Arrange" mode: drag adapters, set background
       this._drag = null; // active drag {mac, moved}
+      this._activeControl = null; // control the user is currently using
+      this._renderPending = false;
       this._toast = null; // transient status message
     }
 
@@ -398,6 +402,16 @@
       }
     }
 
+    _beginControl(el) {
+      this._activeControl = el;
+    }
+
+    _endControl(el, flush) {
+      if (this._activeControl !== el) return;
+      this._activeControl = null;
+      if (flush && this._renderPending) this._render();
+    }
+
     _showToast(text) {
       this._toast = text;
       this._render();
@@ -423,7 +437,17 @@
         };
         if (this._config.entry_id) msg.entry_id = this._config.entry_id;
         const result = await this._hass.callWS(msg);
-        this._history = { key, hours, series: result.series || [] };
+        const rawSeries = result && Array.isArray(result.series) ? result.series : [];
+        const series = rawSeries
+          .filter((p) => p && typeof p === "object" && Number.isFinite(Number(p.t)) && Number.isFinite(Number(p.avg)))
+          .map((p) => ({
+            ...p,
+            t: Number(p.t),
+            avg: Number(p.avg),
+            min: p.min != null && Number.isFinite(Number(p.min)) ? Number(p.min) : null,
+            max: p.max != null && Number.isFinite(Number(p.max)) ? Number(p.max) : null,
+          }));
+        this._history = { key, hours, series };
       } catch (err) {
         this._history = { key, hours, series: [] };
       } finally {
@@ -444,11 +468,42 @@
     }
 
     _setTopology(topology) {
+      const source = topology && typeof topology === "object" ? topology : {};
+      const numberField = (value, fallback = 0) => {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : fallback;
+      };
+      const nodes = (Array.isArray(source.nodes) ? source.nodes : [])
+        .filter((n) => n && typeof n === "object" && n.mac != null)
+        .map((n) => ({
+          ...n,
+          mac: String(n.mac),
+          name: n.name != null && n.name !== "" ? String(n.name) : String(n.mac),
+          online: n.online !== false,
+        }));
+      const edges = (Array.isArray(source.edges) ? source.edges : [])
+        .filter((e) => e && typeof e === "object" && e.source != null && e.destination != null)
+        .map((e) => {
+          const tx = numberField(e.tx_phy_rate);
+          const rx = numberField(e.rx_phy_rate);
+          return {
+            ...e,
+            source: String(e.source),
+            destination: String(e.destination),
+            tx_phy_rate: tx,
+            rx_phy_rate: rx,
+            average_rate: numberField(e.average_rate, Math.round((tx + rx) / 2)),
+            link_quality: typeof e.link_quality === "string" ? e.link_quality : "unknown",
+            estimated: Boolean(e.estimated),
+          };
+        });
+      const analysis = source.analysis && typeof source.analysis === "object" ? source.analysis : {};
+      const normalized = { ...source, nodes, edges, analysis };
       const oldMacs = this._topology
         ? this._topology.nodes.map((n) => n.mac).join()
         : "";
-      const newMacs = topology.nodes.map((n) => n.mac).join();
-      this._topology = topology;
+      const newMacs = normalized.nodes.map((n) => n.mac).join();
+      this._topology = normalized;
       if (oldMacs !== newMacs) this._layout();
       this._render();
     }
@@ -547,6 +602,13 @@
       // Rebuilding the DOM would tear the adapter away from the pointer and
       // lose the drag; the drop renders whatever changed in the meantime.
       if (this._drag) return;
+      // Same for a slider being dragged or an open selection menu: keep the
+      // control alive and draw the pending change once the user is done.
+      if (this._activeControl) {
+        this._renderPending = true;
+        return;
+      }
+      this._renderPending = false;
       const style = `
         :host { display: block; }
         ha-card { overflow: hidden; }
@@ -901,7 +963,10 @@
           this._selected.kind === "node" &&
           this._selected.id === node.mac;
         const ringS = this._iconScale();
-        parts.push(`<g class="node${neighbour ? " neighbour" : ""}" data-node="${this._escape(node.mac)}">`);
+        const focusable = this._editing
+          ? ""
+          : ` tabindex="0" role="button" aria-label="${this._escape(node.name || node.mac)}"`;
+        parts.push(`<g class="node${neighbour ? " neighbour" : ""}" data-node="${this._escape(node.mac)}"${focusable}>`);
         if (neighbour) {
           parts.push(`<circle class="neighbour-ring" cx="${p.x}" cy="${p.y}" r="${(30 * ringS).toFixed(1)}"></circle>`);
         }
@@ -992,24 +1057,29 @@
     _renderAnalysis() {
       const analysis = (this._topology && this._topology.analysis) || {};
       const parts = [];
-      if (analysis.worst_link && analysis.worst_link.average_rate > 0) {
-        const w = analysis.worst_link;
+      const worst = analysis.worst_link;
+      const worstRate = worst ? Number(worst.average_rate) : NaN;
+      if (worst && Number.isFinite(worstRate) && worstRate > 0) {
         parts.push(
           `<span>🐢 ${this._t("analysis_worst")}: ${this._escape(
-            `${this._nodeName(w.source)} ↔ ${this._nodeName(w.destination)}`
-          )} (${w.average_rate} Mbit/s)</span>`
+            `${this._nodeName(worst.source)} ↔ ${this._nodeName(worst.destination)}`
+          )} (${this._escape(worstRate)} Mbit/s)</span>`
         );
       }
-      if (analysis.most_unstable_link) {
-        const u = analysis.most_unstable_link;
+      const unstable = analysis.most_unstable_link;
+      const instability = unstable ? Number(unstable.instability) : NaN;
+      if (unstable && Number.isFinite(instability)) {
         parts.push(
           `<span>📉 ${this._t("analysis_unstable")}: ${this._escape(
-            `${this._nodeName(u.source)} ↔ ${this._nodeName(u.destination)}`
-          )} (±${Math.round(u.instability * 100)}%)</span>`
+            `${this._nodeName(unstable.source)} ↔ ${this._nodeName(unstable.destination)}`
+          )} (±${Math.round(instability * 100)}%)</span>`
         );
       }
-      if (analysis.offline_adapters && analysis.offline_adapters.length) {
-        parts.push(`<span>🔴 ${this._t("analysis_offline")}: ${analysis.offline_adapters.length}</span>`);
+      const offlineCount = Array.isArray(analysis.offline_adapters)
+        ? analysis.offline_adapters.length
+        : 0;
+      if (offlineCount) {
+        parts.push(`<span>🔴 ${this._t("analysis_offline")}: ${offlineCount}</span>`);
       }
       return parts.length ? `<div class="analysis">${parts.join("")}</div>` : "";
     }
@@ -1255,8 +1325,8 @@
         return;
       }
       this.shadowRoot.querySelectorAll("[data-node]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const mac = el.getAttribute("data-node");
+        const mac = el.getAttribute("data-node");
+        const toggle = () => {
           this._selected =
             this._selected &&
             this._selected.kind === "node" &&
@@ -1264,6 +1334,13 @@
               ? null
               : { kind: "node", id: mac };
           this._render();
+        };
+        el.addEventListener("click", toggle);
+        el.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " " || ev.key === "Spacebar") {
+            ev.preventDefault();
+            toggle();
+          }
         });
       });
       this.shadowRoot.querySelectorAll("[data-edge]").forEach((el) => {
@@ -1328,14 +1405,21 @@
       }
       const size = this.shadowRoot.querySelector(".size-input");
       if (size) {
+        size.addEventListener("pointerdown", () => this._beginControl(size));
+        size.addEventListener("focus", () => this._beginControl(size));
+        size.addEventListener("blur", () => this._endControl(size, true));
         // Live resize while sliding (redraw only the SVG so the slider keeps
         // focus); persist once the user lets go.
         size.addEventListener("input", () => {
           this._userLayout.iconScale = Number(size.value);
           this._refreshGraphSvg();
         });
-        const commit = () => this._saveLayout({ icon_scale: this._iconScale() });
+        const commit = () => {
+          this._saveLayout({ icon_scale: this._iconScale() });
+          this._endControl(size, false);
+        };
         size.addEventListener("change", commit);
+        size.addEventListener("pointercancel", () => this._endControl(size, false));
       }
       this.shadowRoot.querySelectorAll("[data-icon-style]").forEach((el) => {
         el.addEventListener("click", () => {
@@ -1524,31 +1608,51 @@
 
     _bindControls() {
       this.shadowRoot.querySelectorAll("[data-toggle]").forEach((el) => {
-        el.addEventListener("click", () => {
+        el.addEventListener("click", async () => {
           if (el.disabled) return;
           const entityId = el.getAttribute("data-toggle");
           const turnOn = el.getAttribute("aria-checked") !== "true";
           // Optimistic UI; the next topology/state update reconciles it.
           el.setAttribute("aria-checked", String(turnOn));
-          this._hass.callService("switch", turnOn ? "turn_on" : "turn_off", {
-            entity_id: entityId,
-          });
+          try {
+            await this._hass.callService("switch", turnOn ? "turn_on" : "turn_off", {
+              entity_id: entityId,
+            });
+          } catch (err) {
+            el.setAttribute("aria-checked", String(!turnOn));
+            this._showToast((err && err.message) || this._t("control_failed"));
+          }
         });
       });
       this.shadowRoot.querySelectorAll("[data-select]").forEach((el) => {
-        el.addEventListener("change", () => {
+        el.addEventListener("pointerdown", () => this._beginControl(el));
+        el.addEventListener("focus", () => this._beginControl(el));
+        el.addEventListener("blur", () => this._endControl(el, true));
+        el.addEventListener("change", async () => {
           const entityId = el.getAttribute("data-select");
-          this._hass.callService("select", "select_option", {
-            entity_id: entityId,
-            option: el.value,
-          });
+          const stateObj = this._hass.states && this._hass.states[entityId];
+          const previous = (stateObj && stateObj.state) || el.value;
+          try {
+            await this._hass.callService("select", "select_option", {
+              entity_id: entityId,
+              option: el.value,
+            });
+          } catch (err) {
+            el.value = previous;
+            this._showToast((err && err.message) || this._t("control_failed"));
+          }
+          this._endControl(el, true);
         });
       });
       this.shadowRoot.querySelectorAll("[data-press]").forEach((el) => {
-        el.addEventListener("click", () => {
+        el.addEventListener("click", async () => {
           if (el.disabled) return;
           const entityId = el.getAttribute("data-press");
-          this._hass.callService("button", "press", { entity_id: entityId });
+          try {
+            await this._hass.callService("button", "press", { entity_id: entityId });
+          } catch (err) {
+            this._showToast((err && err.message) || this._t("control_failed"));
+          }
         });
       });
     }
@@ -1758,15 +1862,19 @@
     }
 
     _shortMac(mac) {
-      const parts = mac.split(":");
-      return parts.length === 6 ? "…" + parts.slice(3).join(":") : mac;
+      const text = String(mac == null ? "" : mac);
+      const parts = text.split(":");
+      return parts.length === 6 ? "…" + parts.slice(3).join(":") : text;
     }
 
     _formatTime(iso) {
+      if (!iso) return "";
+      const date = new Date(iso);
+      if (Number.isNaN(date.getTime())) return String(iso);
       try {
-        return new Date(iso).toLocaleTimeString();
+        return date.toLocaleTimeString();
       } catch (e) {
-        return iso;
+        return String(iso);
       }
     }
 
@@ -1805,7 +1913,7 @@
     _roleLabel(role) {
       const key = "role_" + role;
       const label = this._t(key);
-      return label === key ? role : label;
+      return label === key ? this._t("role_unknown") : label;
     }
 
     _qualityText(quality) {

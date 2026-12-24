@@ -63,6 +63,27 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
   zu einem Absturz.
 - Verbraucher-Hinweise erscheinen erst ab vollen 30 % Einbruch.
 - **Diagnose**: Rohantworten maskieren auch Parameterwerte und Qualcomm-Verbindungsdaten.
+- **ESPHome-Sonde: Link-Raten mit Flag-Bit stimmen mit der Integration überein.** Adapter, die Raten mit Bit 11 melden, erscheinen in der Sonde nicht mehr mit 0 Mbit/s.
+- **ESPHome-Sonde: kaputte Parameterantworten liefern keine geratenen Werte.** Eine Antwort mit falscher Länge ergibt keinen Modell- oder Firmwarenamen mehr aus Restbytes.
+- **ESPHome-Sonde: abgeschnittene oder falsch aufgebaute Firmware-Antworten ergeben keinen Firmwaretext mehr.** Ein Nutzer sieht statt geratener Bruchstücke höchstens eine leere Firmware-Angabe.
+- **ESPHome-Sonde: Firmware-Antworten fremder Stationen werden ignoriert.** Die Sonde übernimmt ein VS_SW_VER nur noch vom gefragten Adapter, nicht mehr von einem anderen Teilnehmer.
+- **ESPHome-Sonde fragt die Firmware auch mit MMV 0 ab.** Bleibt die übliche Anfrage unbeantwortet, holt die Sonde die Firmware nach, wie es die Integration schon tut.
+- **ESPHome-Sonde verwirft zu kurze Modul-Antworten.** Eine abgeschnittene PIB-Antwort gilt nicht mehr als gelesener Block; die Sonde liest keine Restbytes aus dem Puffer als Zustand.
+- **ESPHome-Sonde merkt sich eine PIB-Größe nach einem Aussetzer nicht mehr falsch.** Ein AV1300-Adapter erscheint nach einem kurzen Ausfall wieder mit LED-Zustand und richtigen Werten statt dauerhaft als generischer AV500.
+- **ESPHome-Sonde begrenzt die Discovery-Zeit wie die Integration.** Auf ein stummes Netz mit mehreren Adaptern antwortet die Sonde innerhalb des Client-Zeitlimits, statt länger als eine Minute zu blockieren.
+- **ESPHome-Sonde behält Modell und Firmware über stumme Abfragen.** Bleibt eine Info-Antwort aus, bleiben die zuletzt gelesenen Werte sichtbar; innerhalb einer Stunde fragt die Sonde sie nicht erneut ab, danach schon.
+- **ESPHome-Sonde begrenzt ihre Merklisten.** Auch viele wechselnde Stationen lassen den Speicher der Sonde nicht mehr unbegrenzt wachsen; alte Einträge werden verdrängt.
+- **ESPHome-Sonde liest FRITZ!Powerline-Zustände wie die Integration.** Bei AVM-Adaptern mit AVM-großem PIB zählen die AVM-LED-Bytes, und Energiesparen bleibt unbekannt statt geraten.
+- **Pi-Sonde lehnt NaN als Zeitangabe ab.** `/v1/discover?timeout=nan` antwortet mit 400 statt mit einer Anfrage mit unbrauchbarem Zeitlimit.
+- **Pi-Sonde beantwortet kaputte Anfrageziele mit 400.** Ein ungültiges Ziel wie `http://[::1` beendet die Verbindung nicht mehr ohne Antwort, sondern meldet einen Bad Request.
+- **Pi-Sonde lehnt kaputte MAC-Listen mit 400 ab.** Statt für ungültige Adressen wirkungslos Anfragen zu stellen, meldet `/v1/states` einen Bad Request; die ESPHome-Sonde tat das schon.
+- **Remote-Probe-Client meldet abgebrochene Antworten als ProbeError.** Bricht die Gegenstelle mitten in der Antwort ab (etwa bei einem Neustart), bekommt der Einrichtungsdialog eine Fehlermeldung statt eines Absturzes.
+- **Topologie-Karte: offene Menüs und der Größenregler überleben die regelmäßige Abfrage.** Ein Neuzeichnen ersetzt sie nicht mehr, während der Nutzer ein Auswahlmenü offen hat oder am Größenregler zieht.
+- **Topologie-Karte: Adapter sind per Tastatur erreichbar.** Die Adapter lassen sich mit Tab fokussieren und mit Eingabe- oder Leertaste auswählen, statt nur mit der Maus.
+- **Topologie-Karte: fehlende oder unerwartete Angaben vom Backend brechen die Anzeige nicht mehr.** Leere Knoten- oder Kantenlisten, fehlende Namen und ein kaputter Verlauf werden übergangen statt als Fehler oder „NaN“ zu erscheinen.
+- **Topologie-Karte: Backend-Werte landen nicht mehr ungefiltert als HTML in der Karte.** Eine kaputte `offline_adapters`-Angabe mit HTML-Inhalt wird ignoriert statt eingefügt; Analysewerte werden nur noch als Zahlen dargestellt.
+- **Topologie-Karte: fehlgeschlagene Schaltbefehle gelten nicht mehr als Erfolg.** Lehnt Home Assistant einen Schalter-, Auswahl- oder Knopfbefehl ab, springt der Schalter zurück und die Karte zeigt eine Fehlermeldung statt scheinbarem Erfolg.
+- **Topologie: eine gemessene Rate 0 gilt als unbekannt statt als schwach.** Die Karte zeigt dafür keinen falschen „schwach“-Eindruck mehr; die vorhandenen Schwellwerttests prüfen nur Raten ab 1 und bleiben gültig.
 
 ## [261217] - 2026-12-17
 

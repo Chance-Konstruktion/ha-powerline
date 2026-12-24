@@ -1,0 +1,7 @@
+# VS_SW_VER retries with MMV 0 after MMV 1 stays silent
+own 02:00:00:00:00:99
+on 88e1 0014 bcast
+reply 0 3C:52:A1:A9:1C:4F 88e1 0115000000019ca2f4b0e7c0010100000000
+on 88e1 a000 3C:52:A1:A9:1C:4F at=14:00
+reply 0 3C:52:A1:A9:1C:4F 88e1 0001a000b05200310a332e312e302e302d3339
+call discover 2
