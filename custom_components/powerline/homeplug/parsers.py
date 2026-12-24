@@ -96,28 +96,32 @@ def parse_mx_nw_info_cnf(data: bytes) -> dict:
         if num_sta == 0 and remaining >= 6 and payload[p:p+6] != b"\x00" * 6:
             parse_implicit = True
         elif num_sta > 0 and expected_min <= len(payload):
+            remaining_sta = len(payload) - (p + 1)
+            if remaining_sta >= num_sta * 17:
+                stride = 17
+            elif remaining_sta >= num_sta * 15:
+                stride = 15
+            else:
+                stride = 13
             p += 1
-            _LOGGER.debug("  Stations: %d", num_sta)
+            _LOGGER.debug("  Stations: %d (stride %d)", num_sta, stride)
             for i in range(num_sta):
-                if p + 13 > len(payload):
+                if p + stride > len(payload):
                     break
                 sta_mac = mac_to_str(payload[p:p+6])
                 sta_tei = payload[p+6]
                 bridge_mac = mac_to_str(payload[p+7:p+13])
                 tx = 0
                 rx = 0
-                # Try 2-byte LE rates after bridge MAC
-                if p + 17 <= len(payload):
+                # 2-byte LE rates after bridge MAC
+                if stride == 17:
                     tx = struct.unpack("<H", payload[p+13:p+15])[0]
                     rx = struct.unpack("<H", payload[p+15:p+17])[0]
-                    p += 17
-                elif p + 15 <= len(payload):
+                elif stride == 15:
                     # 1-byte rates (multiply by 2 for PHY rate)
                     tx = payload[p+13] * 2
                     rx = payload[p+14] * 2
-                    p += 15
-                else:
-                    p += 13
+                p += stride
                 _LOGGER.debug("  Sta[%d]: %s bridge=%s TX=%d RX=%d", i, sta_mac, bridge_mac, tx, rx)
                 result["stations"].append({
                     "mac": sta_mac,
