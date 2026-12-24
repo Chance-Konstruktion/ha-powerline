@@ -59,3 +59,7 @@ def _probe_scenario(host_test, name):
 
 def test_probe_phy_rate_flag_matches_python(host_test):
     _probe_scenario(host_test, "phy_rate_flag")
+
+
+def test_probe_bad_param_reply_matches_python(host_test):
+    _probe_scenario(host_test, "bad_param_reply")

@@ -334,12 +334,14 @@ Bytes parse_mx_get_param_cnf(const uint8_t *d, size_t n) {
     return Bytes();
   unsigned octets = p[0];
   unsigned num = le16(p + 1);
-  if ((octets == 1 || octets == 2 || octets == 4) && num > 0 && num <= 2000) {
-    size_t end = 3 + static_cast<size_t>(octets) * num;
-    if (end <= pn)
-      return Bytes(p + 3, p + end);
-  }
-  return Bytes(p + 3, p + pn);
+  if (octets != 1 && octets != 2 && octets != 4)
+    return Bytes();
+  if (num == 0 || num > 2000)
+    return Bytes();
+  size_t end = 3 + static_cast<size_t>(octets) * num;
+  if (end > pn)
+    return Bytes();
+  return Bytes(p + 3, p + end);
 }
 
 std::vector<Station> parse_mx_nw_stats_cnf(const uint8_t *d, size_t n) {

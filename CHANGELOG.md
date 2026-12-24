@@ -64,6 +64,7 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 - Verbraucher-Hinweise erscheinen erst ab vollen 30 % Einbruch.
 - **Diagnose**: Rohantworten maskieren auch Parameterwerte und Qualcomm-Verbindungsdaten.
 - **ESPHome-Sonde: Link-Raten mit Flag-Bit stimmen mit der Integration überein.** Adapter, die Raten mit Bit 11 melden, erscheinen in der Sonde nicht mehr mit 0 Mbit/s.
+- **ESPHome-Sonde: kaputte Parameterantworten liefern keine geratenen Werte.** Eine Antwort mit falscher Länge ergibt keinen Modell- oder Firmwarenamen mehr aus Restbytes.
 
 ## [261217] - 2026-12-17
 

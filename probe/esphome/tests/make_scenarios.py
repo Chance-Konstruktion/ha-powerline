@@ -355,6 +355,18 @@ def phy_rate_flag():
     s.save()
 
 
+def bad_param_reply():
+    s = Scenario("bad_param_reply", "Get Parameter replies with a bad or cut-short header yield no value")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(BA, 0x88E1, discover_cnf((BB, True)))
+    s.on(0x8912, 0xA05C, BA, at=(23, "0100"))
+    s.reply(BA, 0x8912, mx_body(0xA05D, param(0, 1, b"BADMODEL")))
+    s.on(0x8912, 0xA05C, BA, at=(23, "2500"))
+    s.reply(BA, 0x8912, mx_body(0xA05D, bytes([1, 40, 0]) + b"BADFW"))
+    s.raw("call discover 2")
+    s.save()
+
+
 def empty():
     s = Scenario("empty", "nothing answers")
     s.raw("call discover 1")
@@ -390,6 +402,6 @@ if __name__ == "__main__":
     for fn in (broadcom_two, passive_6046, passive_6046_keeps_queried, qca_and_silent, qca_pure,
                qca_av1300_variants, mixed, fallback_linkstats,
                fallback_nwinfo, broadcom_neighbour, fallback_qca_stats, empty,
-               short_station_list, odd_strings, phy_rate_flag):
+               short_station_list, odd_strings, phy_rate_flag, bad_param_reply):
         fn()
     print("written to", OUT)
