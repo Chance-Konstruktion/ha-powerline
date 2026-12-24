@@ -289,6 +289,24 @@ def _safe_raw_frames(
                     redactions.add("MEDIAXTREAM Station Info opaque tail")
                 redactions.add("MEDIAXTREAM Station Info MAC")
 
+        elif ethertype == 0x8912 and mmv == 2 and mmtype == 0xA05D:
+            # Get Parameter values can carry NIDs, NMKs or other private
+            # settings depending on the requested parameter ID.
+            if len(original) > 23:
+                safe[23:] = _dump_pseudonym(
+                    original[23:], salt, b"mx-get-param-value"
+                )
+                redactions.add("MEDIAXTREAM Get Parameter value")
+
+        elif ethertype == 0x88E1 and mmv == 1 and mmtype == 0xA031:
+            # QCA link-stats records are firmware-specific and contain station
+            # MACs/identifiers; treat the whole payload as opaque.
+            if len(original) > 22:
+                safe[22:] = _dump_pseudonym(
+                    original[22:], salt, b"qca-link-stats"
+                )
+                redactions.add("QCA link-stats payload")
+
         elif ethertype == 0x88E1 and mmv == 1 and mmtype == 0xA049:
             # QCA NW_STATS: OUI(3), count, then 10-byte station records.
             if len(original) > 22:

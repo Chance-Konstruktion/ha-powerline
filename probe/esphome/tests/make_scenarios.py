@@ -351,6 +351,14 @@ def empty():
     s.save()
 
 
+def short_station_list():
+    s = Scenario("short_station_list", "Station count 2, but only padding where the second one should be")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(BA, 0x88E1, discover_cnf((BB, True), ("00:00:00:00:00:00", False)))
+    s.raw("call discover 2")
+    s.save()
+
+
 def odd_strings():
     s = Scenario("odd_strings", "HFID/firmware strings with NULs, whitespace, controls and non-ASCII bytes")
     s.on(0x88E1, 0x0014, "bcast")
@@ -369,6 +377,7 @@ def odd_strings():
 if __name__ == "__main__":
     for fn in (broadcom_two, passive_6046, passive_6046_keeps_queried, qca_and_silent, qca_pure,
                qca_av1300_variants, mixed, fallback_linkstats,
-               fallback_nwinfo, broadcom_neighbour, fallback_qca_stats, empty, odd_strings):
+               fallback_nwinfo, broadcom_neighbour, fallback_qca_stats, empty,
+               short_station_list, odd_strings):
         fn()
     print("written to", OUT)

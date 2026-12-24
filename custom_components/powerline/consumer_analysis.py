@@ -194,9 +194,10 @@ def correlate_power_and_rate(
     active = median(active_rates)
     if baseline <= 0:
         return None
-    drop_percent = round(100 * (baseline - active) / baseline)
-    if drop_percent < CONSUMER_MIN_RATE_DROP_PERCENT:
+    drop = 100 * (baseline - active) / baseline
+    if drop < CONSUMER_MIN_RATE_DROP_PERCENT:
         return None
+    drop_percent = round(drop)
 
     return {
         "threshold_w": round(threshold_w),

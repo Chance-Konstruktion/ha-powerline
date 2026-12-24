@@ -70,6 +70,10 @@ def _hfid_text(val: bytes) -> str:
     return "".join(c for c in txt if " " <= c <= "~").strip()
 
 
+#: Seconds after which model and firmware are asked for again.
+DEVICE_INFO_MAX_AGE = 3600.0
+
+
 class DiscoveryMixin:
     """Adapter discovery and PHY-rate collection."""
 
@@ -148,80 +152,84 @@ class DiscoveryMixin:
             self._open_mx()
         except PermissionError:
             _LOGGER.error("HomePlug AV requires root or CAP_NET_RAW.")
+            self._close()
             return []
         except OSError as e:
             _LOGGER.error("Cannot open raw socket: %s", e)
+            self._close()
             return []
 
-        devices: dict[str, dict] = {}
-        self.plc_links = {}
-        self.rate_samples = []
+        try:
+            devices: dict[str, dict] = {}
+            self.plc_links = {}
+            self.rate_samples = []
 
-        # Step 1: CC_DISCOVER_LIST on 0x88E1 (works on ALL chipsets)
-        frame = build_hpav_frame(BROADCAST_MAC, self._src_mac,
-                                 CC_DISCOVER_LIST_REQ)
-        for mmtype, src, data in self._send_recv(self._sock_hpav, frame, min(timeout, 3.0)):
-            if mmtype == CC_DISCOVER_LIST_CNF:
-                # The Ethernet source that answered our broadcast is the
-                # adapter on this LAN, independent of PLC peer rates. This is
-                # positive local-membership evidence for QCA single-adapter
-                # setups and links whose partner is offline.
-                local_device = devices.setdefault(src, self._new_dev(src))
-                local_device["_local_responder"] = True
-                for sta in parse_discover_cnf(data):
-                    m = sta["mac"]
-                    devices.setdefault(m, self._new_dev(m))
-                    # None means the protocol did not provide an affirmative
-                    # membership result; never promote an unknown station.
-                    devices[m]["same_network"] = sta.get("same_network")
-                    devices[m]["tei"] = sta.get("tei")
-        _LOGGER.debug("CC_DISCOVER_LIST (0x88E1): %d devices", len(devices))
+            # Step 1: CC_DISCOVER_LIST on 0x88E1 (works on ALL chipsets)
+            frame = build_hpav_frame(BROADCAST_MAC, self._src_mac,
+                                     CC_DISCOVER_LIST_REQ)
+            for mmtype, src, data in self._send_recv(self._sock_hpav, frame, min(timeout, 3.0)):
+                if mmtype == CC_DISCOVER_LIST_CNF:
+                    # The Ethernet source that answered our broadcast is the
+                    # adapter on this LAN, independent of PLC peer rates. This is
+                    # positive local-membership evidence for QCA single-adapter
+                    # setups and links whose partner is offline.
+                    local_device = devices.setdefault(src, self._new_dev(src))
+                    local_device["_local_responder"] = True
+                    for sta in parse_discover_cnf(data):
+                        m = sta["mac"]
+                        devices.setdefault(m, self._new_dev(m))
+                        # None means the protocol did not provide an affirmative
+                        # membership result; never promote an unknown station.
+                        devices[m]["same_network"] = sta.get("same_network")
+                        devices[m]["tei"] = sta.get("tei")
+            _LOGGER.debug("CC_DISCOVER_LIST (0x88E1): %d devices", len(devices))
 
-        # Step 2: MEDIAXTREAM Discover on 0x8912 (Broadcom only)
-        frame = build_mx_frame(BROADCAST_MAC, self._src_mac, MX_DISCOVER_REQ,
-                               seq=self._next_seq())
-        for mmtype, src, data in self._send_recv(self._sock_mx, frame, 2.0):
-            if mmtype == MX_DISCOVER_CNF:
-                self._chipset = "broadcom"
-                self._mark_chipset(src, "broadcom")
-                devices.setdefault(src, self._new_dev(src))
-                devices[src]["_broadcom_discovered"] = True
-                info = parse_mx_discover_cnf(data)
-                if info:
-                    if info.get("hfid"):
-                        devices[src]["model"] = info["hfid"]
-                    devices[src]["_interface"] = info.get("interface", "")
-                _LOGGER.debug("MX Discover: %s iface=%s hfid=%s",
-                              src,
-                              info.get("interface") if info else "?",
-                              info.get("hfid") if info else "?")
+            # Step 2: MEDIAXTREAM Discover on 0x8912 (Broadcom only)
+            frame = build_mx_frame(BROADCAST_MAC, self._src_mac, MX_DISCOVER_REQ,
+                                   seq=self._next_seq())
+            for mmtype, src, data in self._send_recv(self._sock_mx, frame, 2.0):
+                if mmtype == MX_DISCOVER_CNF:
+                    self._chipset = "broadcom"
+                    self._mark_chipset(src, "broadcom")
+                    devices.setdefault(src, self._new_dev(src))
+                    devices[src]["_broadcom_discovered"] = True
+                    info = parse_mx_discover_cnf(data)
+                    if info:
+                        if info.get("hfid"):
+                            devices[src]["model"] = info["hfid"]
+                        devices[src]["_interface"] = info.get("interface", "")
+                    _LOGGER.debug("MX Discover: %s iface=%s hfid=%s",
+                                  src,
+                                  info.get("interface") if info else "?",
+                                  info.get("hfid") if info else "?")
 
-        if self._chipset == "broadcom":
-            _LOGGER.info("Broadcom chipset detected (BCM60xxx)")
-        else:
-            _LOGGER.info("No MEDIAXTREAM responses; trying Qualcomm path")
+            if self._chipset == "broadcom":
+                _LOGGER.info("Broadcom chipset detected (BCM60xxx)")
+            else:
+                _LOGGER.info("No MEDIAXTREAM responses; trying Qualcomm path")
 
-        # Steps 3-5 run against one shared budget so a single discover() can
-        # never outlast the remote probe's client timeout (#9 M5).
-        deadline = time.monotonic() + DISCOVERY_RATE_BUDGET
-        # Step 3: Get TX/RX rates
-        self._fetch_rates(devices, deadline)
+            # Steps 3-5 run against one shared budget so a single discover() can
+            # never outlast the remote probe's client timeout (#9 M5).
+            deadline = time.monotonic() + DISCOVERY_RATE_BUDGET
+            # Step 3: Get TX/RX rates
+            self._fetch_rates(devices, deadline)
 
-        # Step 4: Get firmware/model info
-        self._fetch_device_info(devices, deadline)
+            # Step 4: Get firmware/model info
+            self._fetch_device_info(devices, deadline)
 
-        # Step 5: Network role (CCo MAC) for the topology graph
-        self._fetch_network_roles(devices, deadline)
-        self._annotate_capabilities(devices)
+            # Step 5: Network role (CCo MAC) for the topology graph
+            self._fetch_network_roles(devices, deadline)
+            self._annotate_capabilities(devices)
 
-        self._close()
-        _LOGGER.info("HomePlug AV: %d adapters (chipset=%s)",
-                     len(devices), self._chipset)
-        for m, d in devices.items():
-            _LOGGER.debug("  %s  TX=%d RX=%d  FW=%s  Model=%s",
-                          m, d.get("tx_rate", 0), d.get("rx_rate", 0),
-                          d.get("firmware_ver", ""), d.get("model", ""))
-        return list(devices.values())
+            _LOGGER.info("HomePlug AV: %d adapters (chipset=%s)",
+                         len(devices), self._chipset)
+            for m, d in devices.items():
+                _LOGGER.debug("  %s  TX=%d RX=%d  FW=%s  Model=%s",
+                              m, d.get("tx_rate", 0), d.get("rx_rate", 0),
+                              d.get("firmware_ver", ""), d.get("model", ""))
+            return list(devices.values())
+        finally:
+            self._close()
 
     # ── Passive Rate Monitoring ─────────────────────────────
 
@@ -694,6 +702,40 @@ class DiscoveryMixin:
     # ── Device Info ───────────────────────────────────────
 
     def _fetch_device_info(self, devices: dict, deadline: float | None = None):
+        """Fill in model and firmware, reusing answers of earlier polls.
+
+        Every poll starts from empty device dicts. A recent answer is reused
+        instead of queried again. After DEVICE_INFO_MAX_AGE the adapter is
+        asked again, so a firmware update shows up without a restart; if it
+        stays silent then, the last known values remain.
+        """
+        cache = self._device_info_cache
+        now = time.monotonic()
+        reused = set()
+        for mac, dev in devices.items():
+            known = cache.get(mac)
+            if known and now - known["at"] < DEVICE_INFO_MAX_AGE:
+                reused.add(mac)
+                self._reuse_device_info(dev, known)
+        self._query_device_info(devices, deadline)
+        for mac, dev in devices.items():
+            known = cache.get(mac)
+            if dev.get("firmware_ver"):
+                cache[mac] = {
+                    "at": known["at"] if mac in reused else now,
+                    "firmware_ver": dev["firmware_ver"],
+                    "model": dev.get("model") or (known or {}).get("model", ""),
+                }
+            if known:
+                self._reuse_device_info(dev, known)
+
+    @staticmethod
+    def _reuse_device_info(dev: dict, known: dict) -> None:
+        for key in ("model", "firmware_ver"):
+            if not dev.get(key) and known.get(key):
+                dev[key] = known[key]
+
+    def _query_device_info(self, devices: dict, deadline: float | None = None):
         for mac in list(devices.keys()):
             # Firmware/model rarely change and the queries are slow (and time
             # out on adapters that don't answer). Try each adapter only once
@@ -704,7 +746,9 @@ class DiscoveryMixin:
                         or (dev.get("tx_rate") or 0) > 0 or (dev.get("rx_rate") or 0) > 0):
                     identify(self, mac, dev, deadline)
                 continue
-            if mac in self._info_attempted and devices[mac].get("firmware_ver"):
+            if (mac in self._info_attempted and dev.get("firmware_ver")
+                    and (dev.get("model")
+                         or self._mac_chipset(mac) != "broadcom")):
                 continue
             if not self._budget_left(deadline):
                 # Not marked attempted: the next poll retries (#9 M5).

@@ -206,6 +206,9 @@ std::vector<Station> parse_discover_cnf(const uint8_t *d, size_t n) {
   for (unsigned i = 0; i < cnt; i++) {
     if (off + 12 > n)
       break;
+    static const uint8_t zeros[6] = {0, 0, 0, 0, 0, 0};
+    if (std::memcmp(d + off, zeros, 6) == 0)
+      break;  // padding of a reply cut short, not a station
     Station s;
     s.mac = mac_at(d + off);
     s.tei = d[off + 6];
