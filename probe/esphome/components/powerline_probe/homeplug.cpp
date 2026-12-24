@@ -101,6 +101,14 @@ static std::string strip_nul_then_ws(const std::string &in) {
   return out.substr(ob, oe - ob);
 }
 
+static const size_t MAX_CACHE_ENTRIES = 128;
+
+template <typename T> static void bounded_push(std::vector<T> &v, const T &value) {
+  if (v.size() >= MAX_CACHE_ENTRIES)
+    v.erase(v.begin());
+  v.push_back(value);
+}
+
 const char *chip_name(Chip c) {
   switch (c) {
     case Chip::BROADCOM:
@@ -514,7 +522,7 @@ bool Engine::info_attempted(const Mac &m) const {
 
 void Engine::mark_info_attempted(const Mac &m) {
   if (!info_attempted(m))
-    info_attempted_.push_back(m);
+    bounded_push(info_attempted_, m);
 }
 
 Chip Engine::mac_chipset(const Mac &m) const {
@@ -531,7 +539,7 @@ void Engine::mark_chipset(const Mac &m, Chip c) {
       return;
     }
   }
-  chipset_by_mac_.push_back({m, c});
+  bounded_push(chipset_by_mac_, {m, c});
 }
 
 // _send_recv: send, then collect until the deadline. Frames not from
@@ -969,7 +977,7 @@ void Engine::fetch_network_roles(DevList &devices) {
       continue;
     if (std::find(roles_attempted_.begin(), roles_attempted_.end(), mac) != roles_attempted_.end())
       continue;
-    roles_attempted_.push_back(mac);
+    bounded_push(roles_attempted_, mac);
     Bytes frame = build_mx_frame(mac, src_mac_, MX_NW_INFO_REQ, next_seq(), payload, 2);
     send_recv(ETHERTYPE_MEDIAXTREAM, frame, 1500, nullptr, -1,
               [&](uint16_t mmtype, const Mac &src, const uint8_t *d, size_t n) {
@@ -988,7 +996,7 @@ void Engine::fetch_network_roles(DevList &devices) {
                     }
                   }
                   if (!set)
-                    cco_by_mac_.push_back({src, nw.cco_mac});
+                    bounded_push(cco_by_mac_, {src, nw.cco_mac});
                 }
               });
   }
@@ -1128,7 +1136,7 @@ void Engine::fetch_device_info(DevList &devices) {
       uint32_t at = (reused && entry != nullptr) ? entry->at_ms : now;
       std::string model = !dev->model.empty() ? dev->model : (entry != nullptr ? entry->model : "");
       if (entry == nullptr) {
-        info_cache_.push_back({mac, at, model, dev->firmware_ver});
+        bounded_push(info_cache_, {mac, at, model, dev->firmware_ver});
       } else {
         entry->at_ms = at;
         entry->model = model;
@@ -1203,7 +1211,7 @@ uint32_t Engine::pib_size(const Mac &mac) {
     conclusive = pib_readable(mac, QCA_PIB_SIZE - 16);
   }
   if (conclusive)
-    pib_size_by_mac_.push_back({mac, size});
+    bounded_push(pib_size_by_mac_, {mac, size});
   return size;
 }
 

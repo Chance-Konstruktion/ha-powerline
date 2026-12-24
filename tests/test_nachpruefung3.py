@@ -109,3 +109,7 @@ def test_probe_discover_stays_within_client_timeout(engine_checks):
 
 def test_probe_keeps_model_and_firmware_across_silent_polls(engine_checks):
     _engine_check(engine_checks, "device-info-cache")
+
+
+def test_probe_caches_stay_bounded(engine_checks):
+    _engine_check(engine_checks, "memory-bound")

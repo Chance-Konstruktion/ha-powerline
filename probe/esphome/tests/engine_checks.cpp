@@ -39,12 +39,16 @@ struct TestTransport : Transport {
   uint64_t order = 0;
   std::vector<Queued> queue;
   std::function<void(TestTransport &, const uint8_t *, size_t)> on_send;
+  std::function<void(TestTransport &, uint16_t)> on_open;
 
   TestTransport() {
     if (!mac_from_str("02:00:00:00:00:99", own))
       std::abort();
   }
-  void open(uint16_t) override {}
+  void open(uint16_t ethertype) override {
+    if (on_open)
+      on_open(*this, ethertype);
+  }
   void close() override { queue.clear(); }
   Mac own_mac() override { return own; }
   uint32_t now_ms() override { return clock; }
@@ -272,6 +276,88 @@ static int check_device_info_cache() {
   return 0;
 }
 
+static int check_memory_bound() {
+  {
+    TestTransport t;
+    Mac ba;
+    if (!mac_from_str("B0:19:21:F5:DB:A7", ba))
+      return 2;
+    Bytes discover_reply;
+    discover_reply.insert(discover_reply.end(), t.own.begin(), t.own.end());
+    discover_reply.insert(discover_reply.end(), ba.begin(), ba.end());
+    Bytes head = from_hex("88e1011500000000");
+    discover_reply.insert(discover_reply.end(), head.begin(), head.end());
+    t.on_open = [&](TestTransport &tt, uint16_t et) {
+      if (et != ETHERTYPE_MEDIAXTREAM)
+        return;
+      for (unsigned i = 0; i < 300; i++) {
+        Bytes r;
+        r.insert(r.end(), tt.own.begin(), tt.own.end());
+        for (int k = 0; k < 4; k++)
+          r.push_back(0x02);
+        r.push_back(static_cast<uint8_t>(i >> 8));
+        r.push_back(static_cast<uint8_t>(i & 0xFF));
+        Bytes h = from_hex("89120246600000001f84010000000000000000");
+        r.insert(r.end(), h.begin(), h.end());
+        tt.enqueue(9000, r);
+      }
+    };
+    t.on_send = [&](TestTransport &tt, const uint8_t *frame, size_t len) {
+      if (len < 17)
+        return;
+      uint16_t mmtype = static_cast<uint16_t>(frame[15] | (frame[16] << 8));
+      if (mmtype == CC_DISCOVER_LIST_REQ)
+        tt.enqueue(0, discover_reply);
+    };
+    Engine engine(&t);
+    std::vector<Device> devices;
+    std::vector<Link> links;
+    engine.discover(5.0, devices, links);
+    if (engine.chipset_by_mac_.size() > 128) {
+      std::fprintf(stderr, "chipset cache grew to %zu entries\n", engine.chipset_by_mac_.size());
+      return 1;
+    }
+  }
+  {
+    TestTransport t;
+    t.on_send = [&](TestTransport &tt, const uint8_t *frame, size_t len) {
+      if (len < 41 || frame[12] != 0x88 || frame[13] != 0xE1 || frame[14] != 0x00)
+        return;
+      uint16_t mmtype = static_cast<uint16_t>(frame[15] | (frame[16] << 8));
+      if (mmtype != VS_MOD_OP_REQ)
+        return;
+      Mac adapter{};
+      std::memcpy(adapter.data(), frame, 6);
+      const uint8_t *hdr = frame + 20;
+      uint32_t clen = static_cast<uint32_t>(hdr[17] | (hdr[18] << 8));
+      uint32_t off = static_cast<uint32_t>(hdr[19] | (hdr[20] << 8));
+      if (off + clen > 9072)
+        return;
+      Bytes r;
+      r.insert(r.end(), tt.own.begin(), tt.own.end());
+      r.insert(r.end(), adapter.begin(), adapter.end());
+      Bytes h = from_hex("88e100b1a000b052");
+      r.insert(r.end(), h.begin(), h.end());
+      Bytes pl(27, 0);
+      pl[23] = static_cast<uint8_t>(off & 0xFF);
+      pl[24] = static_cast<uint8_t>((off >> 8) & 0xFF);
+      r.insert(r.end(), pl.begin(), pl.end());
+      r.insert(r.end(), clen, 0);
+      tt.enqueue(0, r);
+    };
+    Engine engine(&t);
+    for (unsigned i = 0; i < 200; i++) {
+      Mac m = {0x02, 0x00, 0x00, 0x00, static_cast<uint8_t>(i >> 8), static_cast<uint8_t>(i & 0xFF)};
+      (void)engine.pib_size(m);
+    }
+    if (engine.pib_size_by_mac_.size() > 128) {
+      std::fprintf(stderr, "PIB size cache grew to %zu entries\n", engine.pib_size_by_mac_.size());
+      return 1;
+    }
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc < 2) {
     std::fprintf(stderr, "usage: engine_checks <check>\n");
@@ -286,6 +372,8 @@ int main(int argc, char **argv) {
     return check_time_budget();
   if (check == "device-info-cache")
     return check_device_info_cache();
+  if (check == "memory-bound")
+    return check_memory_bound();
   std::fprintf(stderr, "unknown check: %s\n", check.c_str());
   return 2;
 }
