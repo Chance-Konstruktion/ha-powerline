@@ -193,6 +193,85 @@ static int check_time_budget() {
   return 0;
 }
 
+static int check_device_info_cache() {
+  TestTransport t;
+  Mac ba;
+  if (!mac_from_str("B0:19:21:F5:DB:A7", ba))
+    return 2;
+  bool enabled = true;
+  int param_queries = 0;
+  t.on_send = [&](TestTransport &tt, const uint8_t *frame, size_t len) {
+    if (len < 25)
+      return;
+    uint16_t mmtype = static_cast<uint16_t>(frame[15] | (frame[16] << 8));
+    if (mmtype != MX_GET_PARAM_REQ)
+      return;
+    param_queries++;
+    if (!enabled)
+      return;
+    uint16_t param = static_cast<uint16_t>(frame[23] | (frame[24] << 8));
+    std::string value;
+    if (param == PARAM_MANUFACTURER_HFID)
+      value = "TL-PA7017";
+    else if (param == PARAM_USER_HFID)
+      value = "1.2.3";
+    if (value.empty())
+      return;
+    Bytes r;
+    r.insert(r.end(), tt.own.begin(), tt.own.end());
+    r.insert(r.end(), ba.begin(), ba.end());
+    Bytes head = from_hex("8912025da00000001f8401");
+    r.insert(r.end(), head.begin(), head.end());
+    r.push_back(0x01);
+    r.push_back(static_cast<uint8_t>(value.size()));
+    r.push_back(0x00);
+    r.insert(r.end(), value.begin(), value.end());
+    tt.enqueue(0, r);
+  };
+  Engine engine(&t);
+  engine.deadline_ms_ = t.clock + 100000;
+  Engine::DevList first;
+  first.setdefault(ba);
+  engine.fetch_device_info(first);
+  Device *dev = first.find(ba);
+  if (dev == nullptr || dev->model != "TL-PA7017" || dev->firmware_ver != "1.2.3") {
+    std::fprintf(stderr, "first poll did not read model/firmware\n");
+    return 1;
+  }
+  int queries_after_first = param_queries;
+
+  enabled = false;
+  engine.deadline_ms_ = t.clock + 100000;
+  Engine::DevList second;
+  second.setdefault(ba);
+  engine.fetch_device_info(second);
+  dev = second.find(ba);
+  if (dev == nullptr || dev->model != "TL-PA7017" || dev->firmware_ver != "1.2.3") {
+    std::fprintf(stderr, "model/firmware lost after a silent poll\n");
+    return 1;
+  }
+  if (param_queries != queries_after_first) {
+    std::fprintf(stderr, "cached model/firmware was queried again within the hour\n");
+    return 1;
+  }
+
+  t.clock += 3600001;
+  engine.deadline_ms_ = t.clock + 100000;
+  Engine::DevList third;
+  third.setdefault(ba);
+  engine.fetch_device_info(third);
+  dev = third.find(ba);
+  if (dev == nullptr || dev->model != "TL-PA7017" || dev->firmware_ver != "1.2.3") {
+    std::fprintf(stderr, "model/firmware lost while refreshing after an hour\n");
+    return 1;
+  }
+  if (param_queries <= queries_after_first) {
+    std::fprintf(stderr, "cached model/firmware was not refreshed after an hour\n");
+    return 1;
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc < 2) {
     std::fprintf(stderr, "usage: engine_checks <check>\n");
@@ -205,6 +284,8 @@ int main(int argc, char **argv) {
     return check_pib_size_retry();
   if (check == "time-budget")
     return check_time_budget();
+  if (check == "device-info-cache")
+    return check_device_info_cache();
   std::fprintf(stderr, "unknown check: %s\n", check.c_str());
   return 2;
 }

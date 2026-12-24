@@ -105,3 +105,7 @@ def test_probe_pib_size_is_probed_again_after_silence(engine_checks):
 
 def test_probe_discover_stays_within_client_timeout(engine_checks):
     _engine_check(engine_checks, "time-budget")
+
+
+def test_probe_keeps_model_and_firmware_across_silent_polls(engine_checks):
+    _engine_check(engine_checks, "device-info-cache")

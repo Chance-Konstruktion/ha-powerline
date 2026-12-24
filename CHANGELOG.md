@@ -71,6 +71,7 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 - **ESPHome-Sonde verwirft zu kurze Modul-Antworten.** Eine abgeschnittene PIB-Antwort gilt nicht mehr als gelesener Block; die Sonde liest keine Restbytes aus dem Puffer als Zustand.
 - **ESPHome-Sonde merkt sich eine PIB-Größe nach einem Aussetzer nicht mehr falsch.** Ein AV1300-Adapter erscheint nach einem kurzen Ausfall wieder mit LED-Zustand und richtigen Werten statt dauerhaft als generischer AV500.
 - **ESPHome-Sonde begrenzt die Discovery-Zeit wie die Integration.** Auf ein stummes Netz mit mehreren Adaptern antwortet die Sonde innerhalb des Client-Zeitlimits, statt länger als eine Minute zu blockieren.
+- **ESPHome-Sonde behält Modell und Firmware über stumme Abfragen.** Bleibt eine Info-Antwort aus, bleiben die zuletzt gelesenen Werte sichtbar; innerhalb einer Stunde fragt die Sonde sie nicht erneut ab, danach schon.
 
 ## [261217] - 2026-12-17
 
