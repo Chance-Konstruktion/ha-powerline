@@ -100,6 +100,7 @@
       layout_saved: "Anordnung gespeichert",
       icon_size: "Symbolgröße",
       icon_style: "Symbolstil",
+      control_failed: "Befehl fehlgeschlagen",
     },
     en: {
       role_CCo: "Coordinator",
@@ -160,6 +161,7 @@
       layout_saved: "Layout saved",
       icon_size: "Icon size",
       icon_style: "Icon style",
+      control_failed: "Command failed",
     },
   };
 
@@ -1606,35 +1608,51 @@
 
     _bindControls() {
       this.shadowRoot.querySelectorAll("[data-toggle]").forEach((el) => {
-        el.addEventListener("click", () => {
+        el.addEventListener("click", async () => {
           if (el.disabled) return;
           const entityId = el.getAttribute("data-toggle");
           const turnOn = el.getAttribute("aria-checked") !== "true";
           // Optimistic UI; the next topology/state update reconciles it.
           el.setAttribute("aria-checked", String(turnOn));
-          this._hass.callService("switch", turnOn ? "turn_on" : "turn_off", {
-            entity_id: entityId,
-          });
+          try {
+            await this._hass.callService("switch", turnOn ? "turn_on" : "turn_off", {
+              entity_id: entityId,
+            });
+          } catch (err) {
+            el.setAttribute("aria-checked", String(!turnOn));
+            this._showToast((err && err.message) || this._t("control_failed"));
+          }
         });
       });
       this.shadowRoot.querySelectorAll("[data-select]").forEach((el) => {
         el.addEventListener("pointerdown", () => this._beginControl(el));
         el.addEventListener("focus", () => this._beginControl(el));
         el.addEventListener("blur", () => this._endControl(el, true));
-        el.addEventListener("change", () => {
+        el.addEventListener("change", async () => {
           const entityId = el.getAttribute("data-select");
-          this._hass.callService("select", "select_option", {
-            entity_id: entityId,
-            option: el.value,
-          });
+          const stateObj = this._hass.states && this._hass.states[entityId];
+          const previous = (stateObj && stateObj.state) || el.value;
+          try {
+            await this._hass.callService("select", "select_option", {
+              entity_id: entityId,
+              option: el.value,
+            });
+          } catch (err) {
+            el.value = previous;
+            this._showToast((err && err.message) || this._t("control_failed"));
+          }
           this._endControl(el, true);
         });
       });
       this.shadowRoot.querySelectorAll("[data-press]").forEach((el) => {
-        el.addEventListener("click", () => {
+        el.addEventListener("click", async () => {
           if (el.disabled) return;
           const entityId = el.getAttribute("data-press");
-          this._hass.callService("button", "press", { entity_id: entityId });
+          try {
+            await this._hass.callService("button", "press", { entity_id: entityId });
+          } catch (err) {
+            this._showToast((err && err.message) || this._t("control_failed"));
+          }
         });
       });
     }

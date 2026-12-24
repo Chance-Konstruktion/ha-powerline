@@ -82,6 +82,7 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 - **Topologie-Karte: Adapter sind per Tastatur erreichbar.** Die Adapter lassen sich mit Tab fokussieren und mit Eingabe- oder Leertaste auswählen, statt nur mit der Maus.
 - **Topologie-Karte: fehlende oder unerwartete Angaben vom Backend brechen die Anzeige nicht mehr.** Leere Knoten- oder Kantenlisten, fehlende Namen und ein kaputter Verlauf werden übergangen statt als Fehler oder „NaN“ zu erscheinen.
 - **Topologie-Karte: Backend-Werte landen nicht mehr ungefiltert als HTML in der Karte.** Eine kaputte `offline_adapters`-Angabe mit HTML-Inhalt wird ignoriert statt eingefügt; Analysewerte werden nur noch als Zahlen dargestellt.
+- **Topologie-Karte: fehlgeschlagene Schaltbefehle gelten nicht mehr als Erfolg.** Lehnt Home Assistant einen Schalter-, Auswahl- oder Knopfbefehl ab, springt der Schalter zurück und die Karte zeigt eine Fehlermeldung statt scheinbarem Erfolg.
 
 ## [261217] - 2026-12-17
 

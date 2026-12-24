@@ -472,6 +472,43 @@ const CASES = {
     assert.equal(card.shadowRoot.querySelectorAll("img").length, 0, "HTML nach Klick");
   },
 
+  async failed_control_call_reverts(env) {
+    const hass = fakeHass({ nodes: [node(A, "Adapter A")], edges: [], analysis: {} });
+    hass.devices = {
+      devA: { id: "devA", name: "Adapter A", identifiers: [["powerline", A.toLowerCase()]] },
+    };
+    hass.entities = {
+      "switch.a_led": { entity_id: "switch.a_led", device_id: "devA", domain: "switch" },
+      "select.a_qos": { entity_id: "select.a_qos", device_id: "devA", domain: "select" },
+    };
+    hass.states = {
+      "switch.a_led": { entity_id: "switch.a_led", state: "on", attributes: { friendly_name: "Adapter A LED" } },
+      "select.a_qos": {
+        entity_id: "select.a_qos", state: "internet",
+        attributes: { friendly_name: "Adapter A QoS", options: ["internet", "gaming"] },
+      },
+    };
+    hass.callService = async () => {
+      throw new Error("abgelehnt");
+    };
+    const card = await show(env, hass);
+    nodeEl(card, A).fire("click");
+    await settle();
+    const toggle = card.shadowRoot.querySelector("[data-toggle]");
+    assert.equal(toggle.getAttribute("aria-checked"), "true");
+    toggle.fire("click");
+    await settle();
+    const toggleAfter = card.shadowRoot.querySelector("[data-toggle]");
+    assert.equal(toggleAfter.getAttribute("aria-checked"), "true", "Schalter zeigt Erfolg trotz Fehler");
+    assert.match(card.shadowRoot.html, /class="toast"/);
+
+    const select = card.shadowRoot.querySelector("[data-select]");
+    select.value = "gaming";
+    select.fire("change");
+    await settle();
+    assert.equal(select.value, "internet", "Auswahl zeigt Erfolg trotz Fehler");
+  },
+
   async sparse_data_renders(env) {
     // Leer, ein einzelner Adapter ohne Angaben, Nachbar, offline.
     const hass = fakeHass({ nodes: [], edges: [], analysis: {} });
