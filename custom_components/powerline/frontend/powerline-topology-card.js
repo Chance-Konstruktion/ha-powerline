@@ -435,7 +435,17 @@
         };
         if (this._config.entry_id) msg.entry_id = this._config.entry_id;
         const result = await this._hass.callWS(msg);
-        this._history = { key, hours, series: result.series || [] };
+        const rawSeries = result && Array.isArray(result.series) ? result.series : [];
+        const series = rawSeries
+          .filter((p) => p && typeof p === "object" && Number.isFinite(Number(p.t)) && Number.isFinite(Number(p.avg)))
+          .map((p) => ({
+            ...p,
+            t: Number(p.t),
+            avg: Number(p.avg),
+            min: p.min != null && Number.isFinite(Number(p.min)) ? Number(p.min) : null,
+            max: p.max != null && Number.isFinite(Number(p.max)) ? Number(p.max) : null,
+          }));
+        this._history = { key, hours, series };
       } catch (err) {
         this._history = { key, hours, series: [] };
       } finally {
@@ -456,11 +466,42 @@
     }
 
     _setTopology(topology) {
+      const source = topology && typeof topology === "object" ? topology : {};
+      const numberField = (value, fallback = 0) => {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : fallback;
+      };
+      const nodes = (Array.isArray(source.nodes) ? source.nodes : [])
+        .filter((n) => n && typeof n === "object" && n.mac != null)
+        .map((n) => ({
+          ...n,
+          mac: String(n.mac),
+          name: n.name != null && n.name !== "" ? String(n.name) : String(n.mac),
+          online: n.online !== false,
+        }));
+      const edges = (Array.isArray(source.edges) ? source.edges : [])
+        .filter((e) => e && typeof e === "object" && e.source != null && e.destination != null)
+        .map((e) => {
+          const tx = numberField(e.tx_phy_rate);
+          const rx = numberField(e.rx_phy_rate);
+          return {
+            ...e,
+            source: String(e.source),
+            destination: String(e.destination),
+            tx_phy_rate: tx,
+            rx_phy_rate: rx,
+            average_rate: numberField(e.average_rate, Math.round((tx + rx) / 2)),
+            link_quality: typeof e.link_quality === "string" ? e.link_quality : "unknown",
+            estimated: Boolean(e.estimated),
+          };
+        });
+      const analysis = source.analysis && typeof source.analysis === "object" ? source.analysis : {};
+      const normalized = { ...source, nodes, edges, analysis };
       const oldMacs = this._topology
         ? this._topology.nodes.map((n) => n.mac).join()
         : "";
-      const newMacs = topology.nodes.map((n) => n.mac).join();
-      this._topology = topology;
+      const newMacs = normalized.nodes.map((n) => n.mac).join();
+      this._topology = normalized;
       if (oldMacs !== newMacs) this._layout();
       this._render();
     }
@@ -1798,15 +1839,19 @@
     }
 
     _shortMac(mac) {
-      const parts = mac.split(":");
-      return parts.length === 6 ? "…" + parts.slice(3).join(":") : mac;
+      const text = String(mac == null ? "" : mac);
+      const parts = text.split(":");
+      return parts.length === 6 ? "…" + parts.slice(3).join(":") : text;
     }
 
     _formatTime(iso) {
+      if (!iso) return "";
+      const date = new Date(iso);
+      if (Number.isNaN(date.getTime())) return String(iso);
       try {
-        return new Date(iso).toLocaleTimeString();
+        return date.toLocaleTimeString();
       } catch (e) {
-        return iso;
+        return String(iso);
       }
     }
 
@@ -1845,7 +1890,7 @@
     _roleLabel(role) {
       const key = "role_" + role;
       const label = this._t(key);
-      return label === key ? role : label;
+      return label === key ? this._t("role_unknown") : label;
     }
 
     _qualityText(quality) {

@@ -398,6 +398,36 @@ const CASES = {
     assert.match(details(), /Adapter B/);
   },
 
+  async malformed_backend_fields_render_safely(env) {
+    const hass = fakeHass({});
+    const card = await show(env, hass);
+    assert.match(card.shadowRoot.html, /class="empty"/);
+    assert.doesNotMatch(card.shadowRoot.html, /class="error"|NaN/);
+
+    const states = [
+      { nodes: [{ mac: A }] },
+      { nodes: [node(B)], edges: null, analysis: null },
+      { nodes: [{ name: "kaputt" }, node(A)], edges: [{ source: A }], analysis: {} },
+    ];
+    for (const topology of states) {
+      hass.topology = topology;
+      await env.run("interval");
+      assert.doesNotMatch(card.shadowRoot.html, /class="error"|NaN/);
+    }
+    assert.equal(card.shadowRoot.querySelectorAll("[data-node]").length, 1);
+    assert.match(card.shadowRoot.html, /AA:BB:CC:DD:EE:01/);
+
+    // Auch ein kaputter Verlauf (series ist keine Liste) bricht die Karte nicht ab.
+    hass.topology = { nodes: [node(A), node(B)], edges: [edge(A, B, 500)], analysis: {} };
+    await env.run("interval");
+    const originalCallWS = hass.callWS.bind(hass);
+    hass.callWS = async (msg) =>
+      msg.type === "powerline/topology/history" ? { series: "kaputt" } : originalCallWS(msg);
+    card.shadowRoot.querySelector("[data-edge]").fire("click");
+    await settle();
+    assert.doesNotMatch(card.shadowRoot.html, /class="error"|NaN/);
+  },
+
   async sparse_data_renders(env) {
     // Leer, ein einzelner Adapter ohne Angaben, Nachbar, offline.
     const hass = fakeHass({ nodes: [], edges: [], analysis: {} });
