@@ -152,3 +152,45 @@ def test_offline_cco_uses_the_dark_icon():
 
     assert nodes[0]["state"] == "offline"
     assert nodes[0]["icon"] == "mdi:lan-disconnect"
+
+
+def test_raw_frames_mask_get_param_values_and_qca_link_stats():
+    import sys
+    import types
+
+    if "homeassistant.components.diagnostics" not in sys.modules:
+        module = types.ModuleType("homeassistant.components.diagnostics")
+        module.async_redact_data = lambda data, to_redact: data
+        sys.modules["homeassistant.components.diagnostics"] = module
+    from custom_components.powerline.diagnostics import _safe_raw_frames
+
+    source = bytes.fromhex("02504c420001")
+    foreign_mac = bytes.fromhex("deadc0ffee01")
+    foreign_nid = bytes.fromhex("11223344556677")
+
+    mx_get_param = (
+        foreign_mac + source + bytes.fromhex("8912")
+        + bytes((2,)) + (0xA05D).to_bytes(2, "little") + bytes(2)
+        + bytes.fromhex("001f84") + bytes((1,))
+        + bytes((1, 7, 0)) + foreign_nid + foreign_mac
+    )
+    qca_link_stats = (
+        foreign_mac + source + bytes.fromhex("88e1")
+        + bytes((1,)) + (0xA031).to_bytes(2, "little") + bytes(2)
+        + bytes.fromhex("00b052") + bytes((1,)) + foreign_mac + foreign_nid
+    )
+    ids = {":".join(f"{part:02X}" for part in source): "adapter_01"}
+
+    for label, frame in (
+        ("0xA05D", mx_get_param),
+        ("0xA031", qca_link_stats),
+    ):
+        hp = SimpleNamespace(
+            raw_frame_snapshot=lambda frame=frame: (
+                {"timestamp": 1.0, "frame": frame},
+            )
+        )
+        exported = _safe_raw_frames(hp, ids, [])
+        frame_hex = exported["frames_by_adapter"]["adapter_01"][0]["frame_hex"]
+        assert foreign_mac.hex() not in frame_hex, label
+        assert foreign_nid.hex() not in frame_hex, label
