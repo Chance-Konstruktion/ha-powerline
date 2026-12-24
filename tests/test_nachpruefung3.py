@@ -255,3 +255,7 @@ def test_topology_zero_measured_rate_is_unknown_not_poor():
     )
     assert topology["edges"][0]["average_rate"] == 0
     assert topology["edges"][0]["link_quality"] == "unknown"
+
+
+def test_probe_malformed_frames_match_python(host_test):
+    _probe_scenario(host_test, "fuzz_frames")
