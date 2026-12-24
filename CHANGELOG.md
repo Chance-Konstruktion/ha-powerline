@@ -75,6 +75,7 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 - **ESPHome-Sonde begrenzt ihre Merklisten.** Auch viele wechselnde Stationen lassen den Speicher der Sonde nicht mehr unbegrenzt wachsen; alte Einträge werden verdrängt.
 - **ESPHome-Sonde liest FRITZ!Powerline-Zustände wie die Integration.** Bei AVM-Adaptern mit AVM-großem PIB zählen die AVM-LED-Bytes, und Energiesparen bleibt unbekannt statt geraten.
 - **Pi-Sonde lehnt NaN als Zeitangabe ab.** `/v1/discover?timeout=nan` antwortet mit 400 statt mit einer Anfrage mit unbrauchbarem Zeitlimit.
+- **Pi-Sonde beantwortet kaputte Anfrageziele mit 400.** Ein ungültiges Ziel wie `http://[::1` beendet die Verbindung nicht mehr ohne Antwort, sondern meldet einen Bad Request.
 
 ## [261217] - 2026-12-17
 

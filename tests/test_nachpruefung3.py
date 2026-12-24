@@ -182,3 +182,20 @@ def test_probe_rejects_nan_timeout(probe_server):
     assert status == 400, body
     assert fake.timeouts == []
 
+
+
+def test_probe_answers_bad_request_target_with_400(probe_server):
+    _, _, port = probe_server
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(
+            b"GET http://[::1 HTTP/1.0\r\nHost: probe\r\n\r\n"
+        )
+        sock.settimeout(5)
+        data = b""
+        while True:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+    assert data.startswith(b"HTTP/1.0 400"), data
+    assert b'"bad request"' in data

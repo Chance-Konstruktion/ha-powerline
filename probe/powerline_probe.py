@@ -101,9 +101,9 @@ def make_handler(probe: Probe):
             if not probe.authorized(self.headers.get("Authorization")):
                 self._send(401, {"error": "unauthorized"})
                 return
-            url = urlparse(self.path)
-            query = parse_qs(url.query)
             try:
+                url = urlparse(self.path)
+                query = parse_qs(url.query)
                 if url.path == "/v1/info":
                     self._send(200, probe.info())
                 elif url.path == "/v1/discover":
