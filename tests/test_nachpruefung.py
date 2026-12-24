@@ -279,3 +279,17 @@ def test_truncated_station_lists_do_not_create_zero_mac_stations():
     payload = bytes((1,)) + network + bytes((2,)) + station + bytes(13)
     parsed = parse_mx_nw_info_cnf(_mx_frame(0xA029, payload))
     assert [s["mac"] for s in parsed["stations"]] == ["B0:19:21:F5:DB:A7"]
+
+
+def test_consumer_correlation_does_not_round_a_drop_up_over_the_threshold():
+    from custom_components.powerline.consumer_analysis import correlate_power_and_rate
+
+    power = []
+    rates = []
+    for day in range(3):
+        start = float(day * 86400)
+        power.extend([(start + 3600, 0.0), (start + 7200, 600.0)])
+        rates.extend((start + 3600 + i * 120, 1000.0) for i in range(6))
+        rates.extend((start + 7200 + i * 120, 705.0) for i in range(6))
+
+    assert correlate_power_and_rate(power, rates) is None
