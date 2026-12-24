@@ -209,6 +209,17 @@ def test_probe_rejects_malformed_mac_list(probe_server):
     assert fake.state_calls == []
 
 
+def test_probe_rejects_too_many_macs(probe_server):
+    url, fake, _ = probe_server
+    small = ",".join(f"AA:BB:CC:00:00:{i:02X}" for i in range(16))
+    status, body = _http_get(url, f"/v1/states?macs={small}")
+    assert status == 200, body
+    many = ",".join(f"AA:BB:CC:00:{i >> 8:02X}:{i & 255:02X}" for i in range(300))
+    status, body = _http_get(url, f"/v1/states?macs={many}")
+    assert status == 400, body
+    assert len(fake.state_calls) == 1
+
+
 def test_remote_probe_truncated_http_response_is_probe_error():
     from custom_components.powerline.remote import ProbeError, RemoteHomeplug
 
