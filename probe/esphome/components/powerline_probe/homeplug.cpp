@@ -684,26 +684,6 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
     return macs;
   };
 
-  // P: passive 0x6046 listening (Broadcom)
-  listen(ETHERTYPE_MEDIAXTREAM, 2000, [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
-    if (mmtype != MX_STATUS_IND)
-      return;
-    StatusInd info;
-    if (!parse_mx_status_ind(d, n, info))
-      return;
-    Device &dv = devices.setdefault(info.mac);
-    mark_chipset(info.mac, Chip::BROADCOM);
-    if (info.tx_rate > 0 || info.rx_rate > 0) {
-      dv.tx_rate = info.tx_rate;
-      dv.rx_rate = info.rx_rate;
-      found = true;
-    }
-  });
-  if (found) {
-    chipset_ = Chip::BROADCOM;
-    return true;
-  }
-
   // Q: Qualcomm VS_NW_INFO (0xA038)
   bool qca = false;
   for (const Mac &mac : snapshot()) {
@@ -810,6 +790,42 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
                   apply_station(src, sta, true);
               });
   }
+
+  // P: passive 0x6046 listening (Broadcom) -- after the active queries, as
+  // in discovery.py: some adapters broadcast rates every 2-5s and answer no
+  // query at all. Listen only while a non-QCA adapter still has no rate (or
+  // nothing has been found at all), so a network that answers does not pay
+  // the 2s window on every poll. A broadcast must not overwrite a rate the
+  // live query already delivered, and a found rate ends the hunt here.
+  {
+    bool missing = false;
+    for (auto &dv : devices.v) {
+      if (mac_chipset(dv.mac) != Chip::QUALCOMM && dv.tx_rate == 0 && dv.rx_rate == 0)
+        missing = true;
+    }
+    if (missing || !found) {
+      listen(ETHERTYPE_MEDIAXTREAM, 2000,
+             [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
+               if (mmtype != MX_STATUS_IND)
+                 return;
+               StatusInd info;
+               if (!parse_mx_status_ind(d, n, info))
+                 return;
+               Device &dv = devices.setdefault(info.mac);
+               mark_chipset(info.mac, Chip::BROADCOM);
+               if (dv.tx_rate != 0 || dv.rx_rate != 0)
+                 return;  // the live query is the better source
+               if (info.tx_rate > 0 || info.rx_rate > 0) {
+                 dv.tx_rate = info.tx_rate;
+                 dv.rx_rate = info.rx_rate;
+                 found = true;
+                 chipset_ = Chip::BROADCOM;
+               }
+             });
+    }
+  }
+  if (found)
+    return true;
 
   if (!found) {
     Bytes frame = build_mx_frame(BROADCAST_MAC, src_mac_, MX_NW_STATS_REQ, next_seq());

@@ -8,10 +8,15 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 - **Schnellere Abfrage bei Broadcom- und QCA-Adaptern.** Jede Abfrage lauschte zuerst
   zwei Sekunden auf Ratenmeldungen, auch wenn die Adapter danach direkt antworteten.
   Jetzt wird nur noch gelauscht, solange einem Adapter die Rate fehlt. Sendet ein
-  Broadcom-Adapter neben QCA-Adaptern, behalten beide ihre Rate. Gilt noch nicht für
+  Broadcom-Adapter neben QCA-Adaptern, behalten beide ihre Rate. Gilt ebenso für
   die ESPHome-Sonde.
 
 ### Fixed
+- **ESPHome-Sonde meldet dasselbe wie die Integration.** Die Sonde nannte zu Adaptern
+  weniger Merkmale als die Suche in Home Assistant. Beide liefern jetzt dieselben Angaben.
+- **Kaputte Antworten eines Adapters stören nicht mehr.** Eine Parameterantwort mit falscher
+  Länge liefert keinen erfundenen Wert, und eine unlesbare Antwort der Adapter-Webseite
+  endet mit einer verständlichen Fehlermeldung statt mit einem Absturz.
 - **Abgelehnte Einstellungen gelten nicht mehr als gesetzt (QCA7420).** Lehnt ein
   Adapter eine Änderung ab, liefert er die neuen Werte trotzdem bis zum Neustart,
   gespeichert hat er sie nicht. Ein zweiter QoS-Versuch meldete deshalb Erfolg, ohne
