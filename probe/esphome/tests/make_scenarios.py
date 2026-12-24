@@ -109,7 +109,10 @@ class Scenario:
 
     def save(self):
         OUT.mkdir(exist_ok=True)
-        (OUT / f"{self.name}.txt").write_text("\n".join(self.lines) + "\n")
+        path = OUT / f"{self.name}.txt"
+        nl = "\r\n" if path.exists() and b"\r\n" in path.read_bytes() else "\n"
+        data = ("\n".join(self.lines) + "\n").replace("\n", nl)
+        path.write_bytes(data.encode("utf-8"))
 
 
 def broadcom_two():
@@ -416,6 +419,65 @@ def fritz_avm_state():
     s.save()
 
 
+def _pib_checksum(data):
+    fold = 0
+    for i in range(0, len(data) - 3, 4):
+        fold ^= struct.unpack_from("<I", data, i)[0]
+    return struct.pack("<I", (~fold) & 0xFFFFFFFF)
+
+
+def _fritz1220e_image(mac_str, led=None, corrupt=None, mixed=False):
+    """A complete valid 1220E PIB image (see tests/test_fritz1220.py)."""
+    data = bytearray(22344)
+    data[0x200:0x200 + 23] = b"PIB-QCA7500-3.1.0.0000-"
+    data[0x3CC:0x3D2] = mac(mac_str)
+    data[0x3E4:0x3E4 + 19] = b"AVM Powerline 1220E"
+    data[0x434:0x434 + 21] = b"FRITZ!Powerline 1220E"
+    data[0x4DC:0x4E0] = b"keep"
+    for off in (0x2567, 0x2597, 0x259F, 0x25A7, 0x25AF, 0x25B7, 0x25BF):
+        data[off] = 0 if led else 1
+    if mixed:
+        data[0x2567] = 1
+    for start, end in [(0, 0x360), (0x360, 22344)]:
+        data[start:start + 4] = bytes.fromhex("01000100")
+        struct.pack_into("<I", data, start + 8, start + 96)
+        struct.pack_into("<I", data, start + 16, end - start - 96)
+        struct.pack_into("<I", data, start + 28, 0x360 if start == 0 else 0xFFFFFFFF)
+        data[start + 20:start + 24] = _pib_checksum(data[start + 96:end])
+        data[start + 92:start + 96] = _pib_checksum(data[start:start + 92])
+    if corrupt is not None:
+        data[corrupt] ^= 1
+    return bytes(data)
+
+
+def _emit_pib(s, mac_str, data):
+    s.raw(f"pib {mac_str} {len(data):x} 00")
+    i = 0
+    while i < len(data):
+        if data[i] == 0:
+            i += 1
+            continue
+        j = i
+        while j < len(data) and data[j] != 0:
+            j += 1
+        s.raw(f"pibset {mac_str} {i:x} {data[i:j].hex()}")
+        i = j
+
+
+def fritz_1220e_state():
+    s = Scenario("fritz_1220e_state", "FRITZ!Powerline 1220E: validated PIB read, LED on/off/mixed/invalid")
+    on = "F0:B0:14:00:00:11"
+    off = "F0:B0:14:00:00:12"
+    mixed = "F0:B0:14:00:00:13"
+    bad = "F0:B0:14:00:00:14"
+    _emit_pib(s, on, _fritz1220e_image(on, led=True))
+    _emit_pib(s, off, _fritz1220e_image(off, led=False))
+    _emit_pib(s, mixed, _fritz1220e_image(mixed, led=True, mixed=True))
+    _emit_pib(s, bad, _fritz1220e_image(bad, led=True, corrupt=0x500))
+    s.raw(f"call states {mixed},{on},{off},{bad}")
+    s.save()
+
+
 def _mutate(rng, body):
     raw = bytearray.fromhex(body)
     mode = rng.randrange(4)
@@ -503,6 +565,6 @@ if __name__ == "__main__":
     for fn in (broadcom_two, passive_6046, passive_6046_keeps_queried, qca_and_silent, qca_pure,
                qca_av1300_variants, mixed, fallback_linkstats,
                fallback_nwinfo, broadcom_neighbour, fallback_qca_stats, empty,
-               short_station_list, odd_strings, phy_rate_flag, bad_param_reply, bad_sw_ver, sw_ver_wrong_src, sw_ver_mmv0, fritz_avm_state, fuzz_frames):
+               short_station_list, odd_strings, phy_rate_flag, bad_param_reply, bad_sw_ver, sw_ver_wrong_src, sw_ver_mmv0, fritz_avm_state, fritz_1220e_state, fuzz_frames):
         fn()
     print("written to", OUT)
