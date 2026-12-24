@@ -15,6 +15,7 @@ return False, exactly like an adapter that did not confirm the write.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import urllib.error
@@ -58,7 +59,7 @@ class RemoteHomeplug:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as err:
             raise ProbeError(f"probe answered HTTP {err.code}") from err
-        except (urllib.error.URLError, OSError, ValueError) as err:
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as err:
             raise ProbeError(f"probe not reachable: {err}") from err
 
     def discover(self, timeout: float = 5.0) -> list[dict[str, Any]]:

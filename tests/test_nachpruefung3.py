@@ -207,3 +207,32 @@ def test_probe_rejects_malformed_mac_list(probe_server):
         status, body = _http_get(url, f"/v1/states?macs={query}")
         assert status == 400, (query, body)
     assert fake.state_calls == []
+
+
+def test_remote_probe_truncated_http_response_is_probe_error():
+    from custom_components.powerline.remote import ProbeError, RemoteHomeplug
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+
+    def serve_one():
+        conn, _ = server.accept()
+        try:
+            conn.recv(4096)
+            conn.sendall(
+                b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n"
+                b"Content-Length: 100\r\n\r\n{\"probe\": \"pow"
+            )
+        finally:
+            conn.close()
+
+    thread = threading.Thread(target=serve_one, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(ProbeError):
+            RemoteHomeplug(f"127.0.0.1:{port}").ping()
+    finally:
+        server.close()
+        thread.join(timeout=5)
