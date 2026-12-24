@@ -20,7 +20,10 @@ def parse_discover_cnf(data: bytes) -> list[dict]:
     for _ in range(n):
         if off + 12 > len(data):
             break
-        mac = mac_to_str(data[off:off+6])
+        raw_mac = data[off:off+6]
+        if not any(raw_mac):
+            break
+        mac = mac_to_str(raw_mac)
         tei = data[off+6]
         same_nw = data[off+7] == 1
         off += 12
@@ -108,7 +111,10 @@ def parse_mx_nw_info_cnf(data: bytes) -> dict:
             for i in range(num_sta):
                 if p + stride > len(payload):
                     break
-                sta_mac = mac_to_str(payload[p:p+6])
+                raw_mac = payload[p:p+6]
+                if not any(raw_mac):
+                    break
+                sta_mac = mac_to_str(raw_mac)
                 sta_tei = payload[p+6]
                 bridge_mac = mac_to_str(payload[p+7:p+13])
                 tx = 0

@@ -250,3 +250,32 @@ def test_remote_probe_rejects_invalid_address_and_answers_as_probe_error():
         hp.discover(1.0)
     with pytest.raises(ProbeError):
         hp.query_device_states(["AA:BB:CC:DD:EE:FF"])
+
+
+def test_truncated_station_lists_do_not_create_zero_mac_stations():
+    from custom_components.powerline.homeplug.parsers import (
+        parse_discover_cnf,
+        parse_mx_nw_info_cnf,
+    )
+
+    discover_frame = (
+        bytes(6) + bytes.fromhex("020000000001") + bytes.fromhex("88e1")
+        + bytes((1,)) + (0x0015).to_bytes(2, "little") + bytes(2)
+        + bytes((2,))
+        + bytes.fromhex("021122334455") + bytes((1, 1)) + bytes(4)
+        + bytes(12)
+    )
+    assert [s["mac"] for s in parse_discover_cnf(discover_frame)] == [
+        "02:11:22:33:44:55"
+    ]
+
+    network = (
+        bytes.fromhex("83789fb4d88b0f")
+        + bytes((0x0F, 2, 4))
+        + bytes.fromhex("ec086b54fee3")
+        + bytes((0,))
+    )
+    station = bytes.fromhex("b01921f5dba7") + bytes((5,)) + bytes.fromhex("d85888000002")
+    payload = bytes((1,)) + network + bytes((2,)) + station + bytes(13)
+    parsed = parse_mx_nw_info_cnf(_mx_frame(0xA029, payload))
+    assert [s["mac"] for s in parsed["stations"]] == ["B0:19:21:F5:DB:A7"]
