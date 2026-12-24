@@ -101,3 +101,7 @@ def test_probe_short_module_op_reply_is_rejected(engine_checks):
 
 def test_probe_pib_size_is_probed_again_after_silence(engine_checks):
     _engine_check(engine_checks, "pib-size-retry")
+
+
+def test_probe_discover_stays_within_client_timeout(engine_checks):
+    _engine_check(engine_checks, "time-budget")

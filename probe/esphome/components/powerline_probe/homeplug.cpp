@@ -499,6 +499,8 @@ uint8_t Engine::next_seq() {
   return s;
 }
 
+bool Engine::budget_left() const { return static_cast<int32_t>(deadline_ms_ - t_->now_ms()) > 0; }
+
 Chip Engine::mac_chipset(const Mac &m) const {
   for (auto &e : chipset_by_mac_)
     if (e.first == m)
@@ -628,6 +630,7 @@ void Engine::discover(double timeout_s, std::vector<Device> &out_devices, std::v
               });
   }
 
+  deadline_ms_ = t_->now_ms() + 18000;  // DISCOVERY_RATE_BUDGET
   fetch_rates(devices, links);        // Step 3
   fetch_device_info(devices);         // Step 4
   fetch_network_roles(devices);       // Step 5
@@ -690,6 +693,8 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
   // Q: Qualcomm VS_NW_INFO (0xA038)
   bool qca = false;
   for (const Mac &mac : snapshot()) {
+    if (!budget_left())
+      break;
     Bytes frame = build_qca_frame(mac, src_mac_, VS_NW_INFO_REQ);
     send_recv(ETHERTYPE_HPAV, frame, 1500, &mac, VS_NW_INFO_CNF,
               [&](uint16_t mmtype, const Mac &src, const uint8_t *d, size_t n) {
@@ -780,6 +785,8 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
 
   // A: MX NW_STATS (0xA02C), unicast to each non-QCA adapter
   for (const Mac &mac : snapshot()) {
+    if (!budget_left())
+      break;
     if (mac_chipset(mac) == Chip::QUALCOMM)
       continue;
     Bytes frame = build_mx_frame(mac, src_mac_, MX_NW_STATS_REQ, next_seq());
@@ -829,6 +836,8 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
   }
   if (found)
     return true;
+  if (!budget_left())
+    return found;
 
   if (!found) {
     Bytes frame = build_mx_frame(BROADCAST_MAC, src_mac_, MX_NW_STATS_REQ, next_seq());
@@ -843,9 +852,13 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
   }
   if (found)
     return true;
+  if (!budget_left())
+    return found;
 
   // B: MX LINK_STATS (0xA032), unicast
   for (const Mac &mac : snapshot()) {
+    if (!budget_left())
+      break;
     Bytes frame = build_mx_frame(mac, src_mac_, MX_LINK_STATS_REQ, next_seq());
     send_recv(ETHERTYPE_MEDIAXTREAM, frame, 2000, nullptr, -1,
               [&](uint16_t mmtype, const Mac &src, const uint8_t *d, size_t n) {
@@ -858,9 +871,13 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
   }
   if (found)
     return true;
+  if (!budget_left())
+    return found;
 
   // C: MX GET_STATION_INFO (0xA04C), unicast
   for (const Mac &mac : snapshot()) {
+    if (!budget_left())
+      break;
     Bytes frame = build_mx_frame(mac, src_mac_, MX_GET_STATION_REQ, next_seq());
     send_recv(ETHERTYPE_MEDIAXTREAM, frame, 2000, nullptr, -1,
               [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
@@ -870,6 +887,8 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
   }
   if (found)
     return true;
+  if (!budget_left())
+    return found;
 
   // D: MX NW_INFO (0xA028), unicast; E: broadcast
   static const uint8_t nw_info_payload[2] = {0x00, 0x01};
@@ -882,17 +901,23 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
       apply_station(src, sta, false);
   };
   for (const Mac &mac : snapshot()) {
+    if (!budget_left())
+      break;
     Bytes frame = build_mx_frame(mac, src_mac_, MX_NW_INFO_REQ, next_seq(), nw_info_payload, 2);
     send_recv(ETHERTYPE_MEDIAXTREAM, frame, 2000, nullptr, -1, nw_info_handler);
   }
   if (found)
     return true;
+  if (!budget_left())
+    return found;
   {
     Bytes frame = build_mx_frame(BROADCAST_MAC, src_mac_, MX_NW_INFO_REQ, next_seq(), nw_info_payload, 2);
     send_recv(ETHERTYPE_MEDIAXTREAM, frame, 3000, nullptr, -1, nw_info_handler);
   }
   if (found)
     return true;
+  if (!budget_left())
+    return found;
 
   // F: Qualcomm VS_NW_STATS (0xA048) on 0x88E1, broadcast (fallback)
   {
@@ -922,6 +947,8 @@ void Engine::fetch_network_roles(DevList &devices) {
   for (auto &dv : devices.v)
     macs.push_back(dv.mac);
   for (const Mac &mac : macs) {
+    if (!budget_left())
+      break;
     if (mac_chipset(mac) == Chip::QUALCOMM)
       continue;
     if (std::find(roles_attempted_.begin(), roles_attempted_.end(), mac) != roles_attempted_.end())
@@ -1006,6 +1033,8 @@ void Engine::fetch_device_info(DevList &devices) {
   for (auto &dv : devices.v)
     macs.push_back(dv.mac);
   for (const Mac &mac : macs) {
+    if (!budget_left())
+      break;
     Chip cs = mac_chipset(mac);
 
     if (cs == Chip::BROADCOM || cs == Chip::UNKNOWN) {

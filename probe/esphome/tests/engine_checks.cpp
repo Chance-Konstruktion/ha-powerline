@@ -156,6 +156,43 @@ static int check_pib_size_retry() {
   return 0;
 }
 
+static int check_time_budget() {
+  TestTransport t;
+  std::vector<Mac> macs(3);
+  if (!mac_from_str("3C:52:A1:A9:1C:4F", macs[0]) || !mac_from_str("9C:A2:F4:B0:E7:C0", macs[1]) ||
+      !mac_from_str("5C:E9:31:55:0C:92", macs[2]))
+    return 2;
+  t.on_send = [&](TestTransport &tt, const uint8_t *frame, size_t len) {
+    if (len < 17)
+      return;
+    uint16_t mmtype = static_cast<uint16_t>(frame[15] | (frame[16] << 8));
+    if (mmtype != CC_DISCOVER_LIST_REQ)
+      return;
+    for (const Mac &m : macs) {
+      Bytes r;
+      r.insert(r.end(), tt.own.begin(), tt.own.end());
+      r.insert(r.end(), m.begin(), m.end());
+      Bytes head = from_hex("88e1011500000000");
+      r.insert(r.end(), head.begin(), head.end());
+      tt.enqueue(0, r);
+    }
+  };
+  Engine engine(&t);
+  std::vector<Device> devices;
+  std::vector<Link> links;
+  engine.discover(5.0, devices, links);
+  uint32_t elapsed = t.clock - 1000;
+  if (devices.size() != 3) {
+    std::fprintf(stderr, "expected 3 adapters, got %zu\n", devices.size());
+    return 1;
+  }
+  if (elapsed > 27000) {
+    std::fprintf(stderr, "silent discovery took %u ms (client timeout is 30000 ms)\n", elapsed);
+    return 1;
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc < 2) {
     std::fprintf(stderr, "usage: engine_checks <check>\n");
@@ -166,6 +203,8 @@ int main(int argc, char **argv) {
     return check_short_modop();
   if (check == "pib-size-retry")
     return check_pib_size_retry();
+  if (check == "time-budget")
+    return check_time_budget();
   std::fprintf(stderr, "unknown check: %s\n", check.c_str());
   return 2;
 }

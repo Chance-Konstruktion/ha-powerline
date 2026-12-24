@@ -206,6 +206,7 @@ class Engine {
   };
 
   uint8_t next_seq();
+  bool budget_left() const;
   Chip mac_chipset(const Mac &m) const;
   void mark_chipset(const Mac &m, Chip c);
 
@@ -235,6 +236,7 @@ class Engine {
   std::vector<std::pair<Mac, Mac>> cco_by_mac_;
   std::vector<std::pair<Mac, uint32_t>> pib_size_by_mac_;
   Bytes rx_;
+  uint32_t deadline_ms_ = 0;
   bool tx_failed_ = false;
 };
 
