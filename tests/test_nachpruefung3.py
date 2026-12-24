@@ -199,3 +199,11 @@ def test_probe_answers_bad_request_target_with_400(probe_server):
             data += chunk
     assert data.startswith(b"HTTP/1.0 400"), data
     assert b'"bad request"' in data
+
+
+def test_probe_rejects_malformed_mac_list(probe_server):
+    url, fake, _ = probe_server
+    for query in ("ZZ", "AA:BB", "AA:BB:CC:DD:EE:FF:00"):
+        status, body = _http_get(url, f"/v1/states?macs={query}")
+        assert status == 400, (query, body)
+    assert fake.state_calls == []

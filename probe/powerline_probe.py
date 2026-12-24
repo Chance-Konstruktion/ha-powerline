@@ -45,6 +45,11 @@ def load_homeplug(homeplug_dir: Path):
     return homeplug
 
 
+def _valid_mac(mac: str) -> bool:
+    clean = mac.replace(":", "").replace("-", "").replace(" ", "")
+    return len(clean) == 12 and all(c in "0123456789abcdefABCDEF" for c in clean)
+
+
 def links_as_list(plc_links: dict) -> list:
     """``{(src, dst): rates}`` -> JSON-friendly ``[[src, dst, rates], ...]``."""
     return [[src, dst, dict(rates)] for (src, dst), rates in plc_links.items()]
@@ -78,6 +83,9 @@ class Probe:
         return {"devices": devices, "plc_links": links}
 
     def states(self, macs: list[str]) -> dict:
+        for mac in macs:
+            if not _valid_mac(mac):
+                raise ValueError(f"invalid MAC address: {mac}")
         with self.lock:
             return self.hp.query_device_states(macs)
 
