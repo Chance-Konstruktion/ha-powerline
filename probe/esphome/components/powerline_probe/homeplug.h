@@ -236,6 +236,8 @@ class Engine {
   uint32_t pib_size(const Mac &mac);
   bool read_pib_samples(const Mac &mac, uint32_t size, std::vector<std::pair<uint32_t, uint8_t>> &samples);
   bool get_param_value(const Mac &mac, uint16_t param_id, Bytes &out);
+  bool exchange_1220e(const Mac &mac, uint8_t op, const Bytes &body, uint32_t timeout_ms, Bytes &reply);
+  Tri read_1220e_led(const Mac &mac);
 
   Transport *t_;
   Mac src_mac_{};

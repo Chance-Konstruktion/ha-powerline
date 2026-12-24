@@ -105,8 +105,9 @@ class Scripted : public Transport {
         const uint8_t *hdr = f + 20;
         uint32_t clen = hdr[17] | (hdr[18] << 8);
         uint32_t off = hdr[19] | (hdr[20] << 8);
-        if (off + clen > p.data.size())
+        if (off >= p.data.size())
           continue;
+        uint32_t take = clen < p.data.size() - off ? clen : static_cast<uint32_t>(p.data.size() - off);
         Bytes r;
         r.insert(r.end(), own.begin(), own.end());
         r.insert(r.end(), p.mac.begin(), p.mac.end());
@@ -119,12 +120,19 @@ class Scripted : public Transport {
         r.push_back(0xB0);
         r.push_back(0x52);
         Bytes pl(27, 0);
+        pl[8] = 1;
+        pl[11] = static_cast<uint8_t>((take + 18) & 0xFF);
+        pl[12] = static_cast<uint8_t>(((take + 18) >> 8) & 0xFF);
+        pl[17] = 0x02;
+        pl[18] = 0x70;
+        pl[21] = static_cast<uint8_t>(take & 0xFF);
+        pl[22] = static_cast<uint8_t>((take >> 8) & 0xFF);
         pl[23] = off & 0xFF;
         pl[24] = (off >> 8) & 0xFF;
         pl[25] = (off >> 16) & 0xFF;
         pl[26] = (off >> 24) & 0xFF;
         r.insert(r.end(), pl.begin(), pl.end());
-        r.insert(r.end(), p.data.begin() + off, p.data.begin() + off + clen);
+        r.insert(r.end(), p.data.begin() + off, p.data.begin() + off + take);
         enqueue(et, 0, r);
       }
     }

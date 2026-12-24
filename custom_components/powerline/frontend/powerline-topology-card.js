@@ -30,6 +30,7 @@
   // legend and edges use, so the history trend line always matches the tiers
   // shown in the legend (> 700 / 400–700 / 150–400 / < 150).
   function rateColor(rate) {
+    if (!(rate > 0)) return QUALITY_COLORS.unknown;
     if (rate > 700) return QUALITY_COLORS.green;
     if (rate >= 400) return QUALITY_COLORS.yellow;
     if (rate >= 150) return QUALITY_COLORS.orange;
@@ -672,6 +673,7 @@
         .spark-outage { font-size: 0.78em; color: var(--error-color, #e53935); padding: 2px 0 0; }
         .mesh-bg { fill: url(#mesh-bg); }
         .edge { cursor: pointer; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.18)); }
+        .edge:focus { outline: none; filter: drop-shadow(0 0 3px var(--primary-color, #03a9f4)); }
         .edge-hit { stroke: transparent; stroke-width: 14; cursor: pointer; }
         .edge-label {
           font: 11px sans-serif;
@@ -915,8 +917,13 @@
           this._selected &&
           this._selected.kind === "edge" &&
           this._selected.id === this._edgeKey(e);
+        const focusable = this._editing
+          ? ""
+          : ` tabindex="0" role="button" aria-label="${this._escape(
+              `${this._nodeName(e.source)} ↔ ${this._nodeName(e.destination)}`
+            )}"`;
         parts.push(
-          `<line class="edge" data-edge="${i}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"` +
+          `<line class="edge" data-edge="${i}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"${focusable}` +
             ` stroke="${color}" stroke-width="${sel ? width + 2 : width}"` +
             ` stroke-linecap="round"${dash} opacity="${sel ? 1 : 0.85}"></line>` +
             `<line class="edge-hit" data-edge="${i}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"></line>`
@@ -1188,7 +1195,10 @@
           for (let i = 1; i < seg.length; i++) {
             const a = seg[i - 1];
             const b = seg[i];
-            const color = rateColor((a.avg + b.avg) / 2);
+            const color =
+              a.avg > 0 && b.avg > 0
+                ? rateColor((a.avg + b.avg) / 2)
+                : QUALITY_COLORS.unknown;
             svgParts.push(
               `<line x1="${x(a.t).toFixed(1)}" y1="${y(a.avg).toFixed(1)}"` +
                 ` x2="${x(b.t).toFixed(1)}" y2="${y(b.avg).toFixed(1)}"` +
@@ -1344,7 +1354,7 @@
         });
       });
       this.shadowRoot.querySelectorAll("[data-edge]").forEach((el) => {
-        el.addEventListener("click", () => {
+        const select = () => {
           const edge = this._topology.edges[Number(el.getAttribute("data-edge"))];
           if (!edge) return;
           const key = this._edgeKey(edge);
@@ -1356,6 +1366,13 @@
           this._history = null;
           this._render();
           if (!deselect) this._fetchHistory(edge, this._historyHours);
+        };
+        el.addEventListener("click", select);
+        el.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " " || ev.key === "Spacebar") {
+            ev.preventDefault();
+            select();
+          }
         });
       });
       this.shadowRoot.querySelectorAll(".ranges button").forEach((el) => {

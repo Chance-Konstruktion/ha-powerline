@@ -33,6 +33,9 @@ DEFAULT_PORT = 8765
 # Clamp the discovery window a client may ask for: long enough for slow
 # adapters, short enough that a request cannot park the probe for minutes.
 MIN_TIMEOUT, MAX_TIMEOUT = 1.0, 15.0
+# Upper bound for one /v1/states request: real powerline networks are far
+# smaller, and an unbounded list would keep the probe busy for a long time.
+MAX_STATES_MACS = 256
 
 _LOGGER = logging.getLogger("powerline_probe")
 
@@ -83,6 +86,10 @@ class Probe:
         return {"devices": devices, "plc_links": links}
 
     def states(self, macs: list[str]) -> dict:
+        if len(macs) > MAX_STATES_MACS:
+            raise ValueError(
+                f"too many MAC addresses: {len(macs)} (max {MAX_STATES_MACS})"
+            )
         for mac in macs:
             if not _valid_mac(mac):
                 raise ValueError(f"invalid MAC address: {mac}")

@@ -77,13 +77,16 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 - **Pi-Sonde lehnt NaN als Zeitangabe ab.** `/v1/discover?timeout=nan` antwortet mit 400 statt mit einer Anfrage mit unbrauchbarem Zeitlimit.
 - **Pi-Sonde beantwortet kaputte Anfrageziele mit 400.** Ein ungültiges Ziel wie `http://[::1` beendet die Verbindung nicht mehr ohne Antwort, sondern meldet einen Bad Request.
 - **Pi-Sonde lehnt kaputte MAC-Listen mit 400 ab.** Statt für ungültige Adressen wirkungslos Anfragen zu stellen, meldet `/v1/states` einen Bad Request; die ESPHome-Sonde tat das schon.
+- **Pi-Sonde begrenzt die Zahl der MAC-Adressen je Abfrage.** Mehr als 256 Adressen in `/v1/states` beantwortet die Sonde mit 400, statt die Anfrage unbegrenzt lange zu bearbeiten.
 - **Remote-Probe-Client meldet abgebrochene Antworten als ProbeError.** Bricht die Gegenstelle mitten in der Antwort ab (etwa bei einem Neustart), bekommt der Einrichtungsdialog eine Fehlermeldung statt eines Absturzes.
 - **Topologie-Karte: offene Menüs und der Größenregler überleben die regelmäßige Abfrage.** Ein Neuzeichnen ersetzt sie nicht mehr, während der Nutzer ein Auswahlmenü offen hat oder am Größenregler zieht.
 - **Topologie-Karte: Adapter sind per Tastatur erreichbar.** Die Adapter lassen sich mit Tab fokussieren und mit Eingabe- oder Leertaste auswählen, statt nur mit der Maus.
+- **Topologie-Karte: Verbindungen sind per Tastatur erreichbar.** Die Verbindungen lassen sich mit Tab fokussieren und mit Eingabe- oder Leertaste für die Details auswählen, statt nur mit der Maus.
 - **Topologie-Karte: fehlende oder unerwartete Angaben vom Backend brechen die Anzeige nicht mehr.** Leere Knoten- oder Kantenlisten, fehlende Namen und ein kaputter Verlauf werden übergangen statt als Fehler oder „NaN“ zu erscheinen.
 - **Topologie-Karte: Backend-Werte landen nicht mehr ungefiltert als HTML in der Karte.** Eine kaputte `offline_adapters`-Angabe mit HTML-Inhalt wird ignoriert statt eingefügt; Analysewerte werden nur noch als Zahlen dargestellt.
 - **Topologie-Karte: fehlgeschlagene Schaltbefehle gelten nicht mehr als Erfolg.** Lehnt Home Assistant einen Schalter-, Auswahl- oder Knopfbefehl ab, springt der Schalter zurück und die Karte zeigt eine Fehlermeldung statt scheinbarem Erfolg.
 - **Topologie: eine gemessene Rate 0 gilt als unbekannt statt als schwach.** Die Karte zeigt dafür keinen falschen „schwach“-Eindruck mehr; die vorhandenen Schwellwerttests prüfen nur Raten ab 1 und bleiben gültig.
+- **Topologie-Karte: eine Rate 0 im Verlauf gilt als unbekannt.** Die Verlaufslinie zeigt dafür grau statt fälschlich „schwach“ (violett).
 
 ## [261217] - 2026-12-17
 

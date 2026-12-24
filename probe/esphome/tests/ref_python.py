@@ -65,11 +65,16 @@ class World:
             clen = struct.unpack_from("<H", hdr, 17)[0]
             off = struct.unpack_from("<H", hdr, 19)[0]
             data = self.pibs[dst]
-            if off + clen <= len(data):
+            if off < len(data):
+                take = min(clen, len(data) - off)
                 pl = bytearray(27)
+                pl[8] = 1                      # reply op marker
+                struct.pack_into("<H", pl, 11, take + 18)
+                pl[17:21] = b"\x02\x70\x00\x00"
+                struct.pack_into("<H", pl, 21, take)
                 struct.pack_into("<I", pl, 23, off)
                 reply = (self.own + dst + b"\x88\xe1" + b"\x00\xb1\xa0\x00\xb0\x52"
-                         + bytes(pl) + bytes(data[off:off + clen]))
+                         + bytes(pl) + bytes(data[off:off + take]))
                 self.enqueue(et, 0, reply)
 
 

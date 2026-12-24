@@ -1261,6 +1261,119 @@ bool Engine::get_param_value(const Mac &mac, uint16_t param_id, Bytes &out) {
   return got;
 }
 
+static bool is_1220e_mac(const Mac &m) { return m[0] == 0xF0 && m[1] == 0xB0 && m[2] == 0x14; }
+
+static uint32_t pib_checksum32(const uint8_t *p, size_t n) {
+  uint32_t fold = 0;
+  for (size_t i = 0; i + 3 < n; i += 4)
+    fold ^= le32(p + i);
+  return ~fold;
+}
+
+static bool valid_section_1220e(const uint8_t *pib, uint32_t start, uint32_t end) {
+  const uint32_t data = start + 96;
+  const uint8_t *header = pib + start;
+  static const uint8_t hdr_magic[4] = {0x01, 0x00, 0x01, 0x00};
+  return std::memcmp(header, hdr_magic, 4) == 0 && le32(header + 8) == data && le32(header + 16) == end - data &&
+         le32(header + 28) == (end < AV1300_PIB_SIZE ? end : 0xFFFFFFFFu) && pib_checksum32(header, 92) == le32(header + 92) &&
+         pib_checksum32(pib + data, end - data) == le32(header + 20);
+}
+
+static Tri led_state_1220e(const uint8_t *pib, size_t n, const Mac &mac) {
+  static const char fw_marker[] = "PIB-QCA7500-3.1.0.0000-";
+  static const char hfid_marker[] = "AVM Powerline 1220E\0";
+  static const char model_marker[] = "FRITZ!Powerline 1220E\0";
+  static const uint32_t LED_OFFSETS_1220E[7] = {0x2567, 0x2597, 0x259F, 0x25A7, 0x25AF, 0x25B7, 0x25BF};
+  if (n != AV1300_PIB_SIZE || std::memcmp(pib + 0x3CC, mac.data(), 6) != 0 ||
+      std::memcmp(pib + 0x200, fw_marker, sizeof(fw_marker) - 1) != 0 ||
+      std::memcmp(pib + 0x3E4, hfid_marker, sizeof(hfid_marker) - 1) != 0 ||
+      std::memcmp(pib + 0x434, model_marker, sizeof(model_marker) - 1) != 0 || !valid_section_1220e(pib, 0, 0x360) ||
+      !valid_section_1220e(pib, 0x360, AV1300_PIB_SIZE))
+    return Tri::NONE;
+  bool all0 = true, all1 = true;
+  for (uint32_t off : LED_OFFSETS_1220E) {
+    if (pib[off] != 0)
+      all0 = false;
+    if (pib[off] != 1)
+      all1 = false;
+  }
+  if (all0)
+    return Tri::TRUE_;
+  if (all1)
+    return Tri::FALSE_;
+  return Tri::NONE;
+}
+
+bool Engine::exchange_1220e(const Mac &mac, uint8_t op, const Bytes &body, uint32_t timeout_ms, Bytes &reply) {
+  uint16_t len = static_cast<uint16_t>(body.size() + 4);
+  Bytes request(4, 0);
+  request.push_back(1);
+  request.push_back(op);
+  request.push_back(0);
+  request.push_back(static_cast<uint8_t>(len & 0xFF));
+  request.push_back(static_cast<uint8_t>((len >> 8) & 0xFF));
+  request.insert(request.end(), body.begin(), body.end());
+  Bytes frame = build_qca_vs0_frame(mac, src_mac_, VS_MOD_OP_REQ, request.data(), request.size());
+  bool got = false, bad = false;
+  static const uint8_t suffix[8] = {0x88, 0xE1, 0x00, 0xB1, 0xA0, 0x00, 0xB0, 0x52};
+  static const uint8_t zeros[4] = {0, 0, 0, 0};
+  send_recv(ETHERTYPE_HPAV, frame, timeout_ms, &mac, VS_MOD_OP_CNF,
+            [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
+              if (mmtype != VS_MOD_OP_CNF || got || bad)
+                return;
+              if (n < 33 || std::memcmp(d, src_mac_.data(), 6) != 0 || std::memcmp(d + 6, mac.data(), 6) != 0 ||
+                  std::memcmp(d + 12, suffix, 8) != 0) {
+                bad = true;
+                return;
+              }
+              const uint8_t *p = d + 20;
+              size_t pn = n - 20;
+              if (std::memcmp(p, zeros, 4) != 0 || p[8] != 1 || p[9] != op || p[10] != 0) {
+                bad = true;
+                return;
+              }
+              size_t size = le16(p + 11);
+              if (size < 4 || pn < size + 9) {
+                bad = true;
+                return;
+              }
+              reply.assign(p + 13, p + 9 + size);
+              got = true;
+            });
+  return got && !bad;
+}
+
+Tri Engine::read_1220e_led(const Mac &mac) {
+  static const uint8_t module[4] = {0x02, 0x70, 0x00, 0x00};
+  static const uint8_t zeros[4] = {0, 0, 0, 0};
+  static const char hfid_marker[] = "AVM Powerline 1220E\0";
+  Bytes image;
+  image.reserve(AV1300_PIB_SIZE);
+  for (uint32_t offset = 0; offset < AV1300_PIB_SIZE; offset += QCA_PIB_CHUNK) {
+    uint32_t length = std::min<uint32_t>(QCA_PIB_CHUNK, AV1300_PIB_SIZE - offset);
+    Bytes body(4, 0);
+    body.insert(body.end(), module, module + 4);
+    body.push_back(static_cast<uint8_t>(QCA_PIB_CHUNK & 0xFF));
+    body.push_back(static_cast<uint8_t>((QCA_PIB_CHUNK >> 8) & 0xFF));
+    for (int i = 0; i < 4; i++)
+      body.push_back(static_cast<uint8_t>((offset >> (8 * i)) & 0xFF));
+    Bytes reply;
+    if (!exchange_1220e(mac, 0, body, 1000, reply))
+      return Tri::NONE;
+    if (reply.size() != 14 + length || std::memcmp(reply.data(), zeros, 4) != 0 ||
+        std::memcmp(reply.data() + 4, module, 4) != 0 || le16(reply.data() + 8) != length ||
+        le32(reply.data() + 10) != offset)
+      return Tri::NONE;
+    image.insert(image.end(), reply.begin() + 14, reply.end());
+    if (offset == 0 && (image.size() < 0x3E4 + sizeof(hfid_marker) - 1 ||
+                        std::memcmp(image.data() + 0x3E4, hfid_marker, sizeof(hfid_marker) - 1) != 0))
+      return Tri::NONE;
+  }
+  if (image.size() != AV1300_PIB_SIZE)
+    return Tri::NONE;
+  return led_state_1220e(image.data(), image.size(), mac);
+}
+
 static const uint32_t QCA_LED_OFFSETS[10] = {0x1ED3, 0x1EFB, 0x1F03, 0x1F1B, 0x1F23,
                                              0x1F2B, 0x1F43, 0x1F4B, 0x1F53, 0x1F6B};
 static const uint32_t AV1300_LED_OFFSETS[11] = {0x255F, 0x2587, 0x258F, 0x2597, 0x259F, 0x25A7,
@@ -1298,7 +1411,7 @@ std::vector<std::pair<std::string, DeviceState>> Engine::query_states(const std:
     Mac m;
     if (!mac_from_str(s, m))
       continue;  // callers validate first; never reached from the HTTP layer
-    (mac_chipset(m) == Chip::QUALCOMM ? qca_macs : mx_macs).push_back({s, m});
+    (mac_chipset(m) == Chip::QUALCOMM || is_1220e_mac(m) ? qca_macs : mx_macs).push_back({s, m});
   }
   auto state_of = [&](const std::string &key) -> DeviceState & {
     for (auto &e : states)
@@ -1315,6 +1428,10 @@ std::vector<std::pair<std::string, DeviceState>> Engine::query_states(const std:
     for (auto &e : qca_macs) {
       const Mac &mac = e.second;
       DeviceState &st = state_of(e.first);
+      if (is_1220e_mac(mac)) {
+        st.led = read_1220e_led(mac);
+        continue;
+      }
       uint32_t size = pib_size(mac);
       bool av1300 = size == AV1300_PIB_SIZE;
 
