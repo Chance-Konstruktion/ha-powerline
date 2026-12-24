@@ -383,6 +383,21 @@ const CASES = {
     assert.equal(card.shadowRoot.querySelector("[data-select]"), select, "offenes Auswahlmenü wurde ersetzt");
   },
 
+  async adapters_are_keyboard_reachable(env) {
+    const hass = fakeHass({ nodes: [node(A, "Adapter A"), node(B, "Adapter B")], edges: [], analysis: {} });
+    const card = await show(env, hass);
+    const a = nodeEl(card, A);
+    assert.equal(a.getAttribute("tabindex"), "0");
+    assert.equal(a.getAttribute("role"), "button");
+    a.fire("keydown", { key: "Enter" });
+    await settle();
+    const details = () => card.shadowRoot.html.split('class="details"')[1] || "";
+    assert.match(details(), /Adapter A/);
+    nodeEl(card, B).fire("keydown", { key: " " });
+    await settle();
+    assert.match(details(), /Adapter B/);
+  },
+
   async sparse_data_renders(env) {
     // Leer, ein einzelner Adapter ohne Angaben, Nachbar, offline.
     const hass = fakeHass({ nodes: [], edges: [], analysis: {} });

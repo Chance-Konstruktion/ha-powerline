@@ -920,7 +920,10 @@
           this._selected.kind === "node" &&
           this._selected.id === node.mac;
         const ringS = this._iconScale();
-        parts.push(`<g class="node${neighbour ? " neighbour" : ""}" data-node="${this._escape(node.mac)}">`);
+        const focusable = this._editing
+          ? ""
+          : ` tabindex="0" role="button" aria-label="${this._escape(node.name || node.mac)}"`;
+        parts.push(`<g class="node${neighbour ? " neighbour" : ""}" data-node="${this._escape(node.mac)}"${focusable}>`);
         if (neighbour) {
           parts.push(`<circle class="neighbour-ring" cx="${p.x}" cy="${p.y}" r="${(30 * ringS).toFixed(1)}"></circle>`);
         }
@@ -1274,8 +1277,8 @@
         return;
       }
       this.shadowRoot.querySelectorAll("[data-node]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const mac = el.getAttribute("data-node");
+        const mac = el.getAttribute("data-node");
+        const toggle = () => {
           this._selected =
             this._selected &&
             this._selected.kind === "node" &&
@@ -1283,6 +1286,13 @@
               ? null
               : { kind: "node", id: mac };
           this._render();
+        };
+        el.addEventListener("click", toggle);
+        el.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " " || ev.key === "Spacebar") {
+            ev.preventDefault();
+            toggle();
+          }
         });
       });
       this.shadowRoot.querySelectorAll("[data-edge]").forEach((el) => {
