@@ -194,3 +194,34 @@ def test_raw_frames_mask_get_param_values_and_qca_link_stats():
         frame_hex = exported["frames_by_adapter"]["adapter_01"][0]["frame_hex"]
         assert foreign_mac.hex() not in frame_hex, label
         assert foreign_nid.hex() not in frame_hex, label
+
+
+def test_mixed_led_table_reports_unknown_state():
+    from custom_components.powerline.homeplug.av1300 import AV1300_PIB_SIZE
+    from custom_components.powerline.homeplug.const import QCA_LED_OFFSETS
+    from custom_components.powerline.homeplug.fritz import (
+        AVM_PIB_SIZE,
+        FRITZ_LED_OFF,
+        FRITZ_LED_OFFSETS,
+        FRITZ_LED_ON,
+    )
+
+    cases = [
+        ("5C:49:79:11:22:33", AVM_PIB_SIZE, FRITZ_LED_OFFSETS[0],
+         FRITZ_LED_ON, FRITZ_LED_OFF, FRITZ_LED_OFFSETS),
+        ("EC:08:6B:54:FE:E3", _MODULE.QCA_PIB_SIZE, QCA_LED_OFFSETS[0],
+         0x00, 0x01, QCA_LED_OFFSETS),
+    ]
+    assert cases[1][1] != AV1300_PIB_SIZE
+    for mac, size, first_off, on_val, off_val, offsets in cases:
+        pib = bytearray(size)
+        pib[first_off] = on_val
+        for offset in offsets[1:]:
+            pib[offset] = off_val
+        hp = _MODULE.HomeplugAV("eth0")
+        hp._chipset_by_mac = {mac: "qualcomm"}
+        with patch.object(hp, "_open_hpav"), patch.object(hp, "_close"), \
+             patch.object(hp, "_pib_size", return_value=size), \
+             patch.object(hp, "_qca_read_pib", return_value=bytes(pib)):
+            states = hp.query_device_states([mac])
+        assert states[mac]["led"] is None, mac

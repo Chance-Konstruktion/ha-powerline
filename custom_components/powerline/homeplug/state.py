@@ -90,14 +90,17 @@ class StateMixin:
                             # (0x1F6B > 0x1F23), so the guard failed and the LED
                             # showed the default after a restart (#9 M3). Same
                             # 0x00/0x01 guard as the FRITZ write path.
-                            if {pib[o] for o in FRITZ_LED_OFFSETS} <= {
-                                FRITZ_LED_ON, FRITZ_LED_OFF
-                            }:
-                                states[mac]["led"] = (
-                                    pib[FRITZ_LED_OFFSETS[0]] == FRITZ_LED_ON
-                                )
-                        elif {pib[o] for o in QCA_LED_OFFSETS} <= {0x00, 0x01}:
-                            states[mac]["led"] = pib[QCA_LED_OFFSETS[0]] == 0x00
+                            values = {pib[o] for o in FRITZ_LED_OFFSETS}
+                            if values == {FRITZ_LED_ON}:
+                                states[mac]["led"] = True
+                            elif values == {FRITZ_LED_OFF}:
+                                states[mac]["led"] = False
+                        else:
+                            values = {pib[o] for o in QCA_LED_OFFSETS}
+                            if values == {0x00}:
+                                states[mac]["led"] = True
+                            elif values == {0x01}:
+                                states[mac]["led"] = False
                         # QoS sits at the same offset on both, well inside either
                         # PIB, and carries the same four values.
                         qv = struct.unpack_from("<H", pib, QCA_QOS_OFFSET)[0]
