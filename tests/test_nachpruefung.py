@@ -1,6 +1,7 @@
 """Nachprüfung durch DeepSeek: jeder Test war vor der Korrektur rot."""
 
 import struct
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -130,3 +131,24 @@ def test_pib_size_probe_is_retried_after_a_transient_failure():
 
     with patch.object(hp, "_qca_read_chunk", side_effect=fake_chunk):
         assert hp._pib_size(mac) == AV1300_PIB_SIZE
+
+
+def test_offline_cco_uses_the_dark_icon():
+    from custom_components.powerline.spatial import PowerlineSpatialAdapter
+
+    coordinator = SimpleNamespace(
+        data={
+            "topology": {
+                "nodes": [
+                    {"mac": "AA:BB", "name": "Router", "online": False, "role": "CCo"}
+                ],
+                "edges": [],
+            }
+        },
+        adapter_name=lambda mac: mac,
+    )
+    with patch("custom_components.powerline.spatial.device_for_mac", return_value=None):
+        nodes = PowerlineSpatialAdapter(SimpleNamespace(data={}), coordinator).async_data()["nodes"]
+
+    assert nodes[0]["state"] == "offline"
+    assert nodes[0]["icon"] == "mdi:lan-disconnect"
