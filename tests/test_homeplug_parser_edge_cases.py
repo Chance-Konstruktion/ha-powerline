@@ -89,6 +89,13 @@ class TestParserEdgeCases(TestCase):
         frame = self._frame(b"\x01")  # Only octets per element
         self.assertEqual(parse_mx_get_param_cnf(frame), b"")
 
+    def test_parse_mx_get_param_cnf_bad_length_yields_no_value(self) -> None:
+        """No element size, no elements, or a value cut short: no data."""
+        for payload in ("00010002a00112", "01000047", "0140000102"):
+            with self.subTest(payload=payload):
+                frame = bytes(ETH_HDR + MX_MME_HDR) + bytes.fromhex(payload)
+                self.assertEqual(parse_mx_get_param_cnf(frame), b"")
+
     def test_parse_mx_get_param_cnf_malformed(self) -> None:
         """Test malformed MX get parameter confirmation."""
         frame = self._frame(b"\x01\x01\x00")  # Octets per element + num elements + no value

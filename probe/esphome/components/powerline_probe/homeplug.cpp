@@ -208,6 +208,7 @@ std::vector<Station> parse_discover_cnf(const uint8_t *d, size_t n) {
       break;
     Station s;
     s.mac = mac_at(d + off);
+    s.tei = d[off + 6];
     s.same_network = d[off + 7] == 1;
     off += 12;
     out.push_back(s);
@@ -589,11 +590,16 @@ void Engine::discover(double timeout_s, std::vector<Device> &out_devices, std::v
     send_recv(ETHERTYPE_HPAV, frame, ms, nullptr, -1, [&](uint16_t mmtype, const Mac &src, const uint8_t *d, size_t n) {
       if (mmtype != CC_DISCOVER_LIST_CNF)
         return;
-      devices.setdefault(src);
+      // The Ethernet source that answered our broadcast is the adapter on
+      // this LAN: positive local-membership evidence (discovery.py step 1).
+      // It keeps any same_network a previous response already gave it.
+      Device &responder = devices.setdefault(src);
+      responder.local_responder = true;
       for (const Station &sta : parse_discover_cnf(d, n)) {
         Device &dv = devices.setdefault(sta.mac);
-        dv.has_same_network = true;
-        dv.same_network = sta.same_network;
+        dv.same_network = sta.same_network ? Device::SameNet::TRUE_ : Device::SameNet::FALSE_;
+        dv.has_tei = true;
+        dv.tei = sta.tei;
       }
     });
   }
@@ -608,6 +614,7 @@ void Engine::discover(double timeout_s, std::vector<Device> &out_devices, std::v
                 chipset_ = Chip::BROADCOM;
                 mark_chipset(src, Chip::BROADCOM);
                 Device &dv = devices.setdefault(src);
+                dv.broadcom_discovered = true;
                 MxDiscover info;
                 if (parse_mx_discover_cnf(d, n, info)) {
                   if (!info.hfid.empty())
@@ -676,26 +683,6 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
       macs.push_back(dv.mac);
     return macs;
   };
-
-  // P: passive 0x6046 listening (Broadcom)
-  listen(ETHERTYPE_MEDIAXTREAM, 2000, [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
-    if (mmtype != MX_STATUS_IND)
-      return;
-    StatusInd info;
-    if (!parse_mx_status_ind(d, n, info))
-      return;
-    Device &dv = devices.setdefault(info.mac);
-    mark_chipset(info.mac, Chip::BROADCOM);
-    if (info.tx_rate > 0 || info.rx_rate > 0) {
-      dv.tx_rate = info.tx_rate;
-      dv.rx_rate = info.rx_rate;
-      found = true;
-    }
-  });
-  if (found) {
-    chipset_ = Chip::BROADCOM;
-    return true;
-  }
 
   // Q: Qualcomm VS_NW_INFO (0xA038)
   bool qca = false;
@@ -803,6 +790,42 @@ bool Engine::fetch_rates(DevList &devices, std::vector<Link> &links) {
                   apply_station(src, sta, true);
               });
   }
+
+  // P: passive 0x6046 listening (Broadcom) -- after the active queries, as
+  // in discovery.py: some adapters broadcast rates every 2-5s and answer no
+  // query at all. Listen only while a non-QCA adapter still has no rate (or
+  // nothing has been found at all), so a network that answers does not pay
+  // the 2s window on every poll. A broadcast must not overwrite a rate the
+  // live query already delivered, and a found rate ends the hunt here.
+  {
+    bool missing = false;
+    for (auto &dv : devices.v) {
+      if (mac_chipset(dv.mac) != Chip::QUALCOMM && dv.tx_rate == 0 && dv.rx_rate == 0)
+        missing = true;
+    }
+    if (missing || !found) {
+      listen(ETHERTYPE_MEDIAXTREAM, 2000,
+             [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
+               if (mmtype != MX_STATUS_IND)
+                 return;
+               StatusInd info;
+               if (!parse_mx_status_ind(d, n, info))
+                 return;
+               Device &dv = devices.setdefault(info.mac);
+               mark_chipset(info.mac, Chip::BROADCOM);
+               if (dv.tx_rate != 0 || dv.rx_rate != 0)
+                 return;  // the live query is the better source
+               if (info.tx_rate > 0 || info.rx_rate > 0) {
+                 dv.tx_rate = info.tx_rate;
+                 dv.rx_rate = info.rx_rate;
+                 found = true;
+                 chipset_ = Chip::BROADCOM;
+               }
+             });
+    }
+  }
+  if (found)
+    return true;
 
   if (!found) {
     Bytes frame = build_mx_frame(BROADCAST_MAC, src_mac_, MX_NW_STATS_REQ, next_seq());
@@ -1307,10 +1330,19 @@ std::string Engine::discover_json(const std::vector<Device> &devices, const std:
     json_str(o, d.firmware_ver);
     o += ", \"tx_rate\": " + std::to_string(d.tx_rate);
     o += ", \"rx_rate\": " + std::to_string(d.rx_rate);
-    if (d.has_same_network) {
-      o += ", \"same_network\": ";
-      json_bool(o, d.same_network);
-    }
+    // membership.py decides by these markers which adapters are ours, so the
+    // probe has to report them just like the Python discovery does.
+    if (d.local_responder)
+      o += ", \"_local_responder\": true";
+    if (d.broadcom_discovered)
+      o += ", \"_broadcom_discovered\": true";
+    o += ", \"same_network\": ";
+    if (d.same_network == Device::SameNet::UNKNOWN)
+      o += "null";
+    else
+      json_bool(o, d.same_network == Device::SameNet::TRUE_);
+    if (d.has_tei)
+      o += ", \"tei\": " + std::to_string(d.tei);
     if (d.has_interface) {
       o += ", \"_interface\": ";
       json_str(o, d.interface);

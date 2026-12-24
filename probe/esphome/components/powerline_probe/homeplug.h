@@ -99,6 +99,7 @@ struct Station {
   int tx_rate = 0;
   int rx_rate = 0;
   bool same_network = true;
+  int tei = 0;
 };
 
 struct Network {
@@ -145,8 +146,14 @@ struct Device {
   std::string firmware_ver;
   int tx_rate = 0;
   int rx_rate = 0;
-  bool has_same_network = false;
-  bool same_network = false;
+  // Like Python's _new_dev(): same_network starts as null ("not provided");
+  // only a station listed in a CC_DISCOVER_LIST response gets true or false.
+  enum class SameNet : uint8_t { UNKNOWN, TRUE_, FALSE_ };
+  SameNet same_network = SameNet::UNKNOWN;
+  bool local_responder = false;      // answered CC_DISCOVER_LIST as source
+  bool broadcom_discovered = false;  // answered MEDIAXTREAM Discover
+  bool has_tei = false;              // listed in a CC_DISCOVER_LIST response
+  int tei = 0;
   bool has_interface = false;
   std::string interface;  // "ethernet" / "plc" / ""
   bool has_cco = false;
