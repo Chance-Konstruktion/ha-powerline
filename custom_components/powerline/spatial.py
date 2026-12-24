@@ -227,7 +227,7 @@ class PowerlineSpatialAdapter:
             # in the device behind the entity on its own.
             entity_id=self._entity_id(device),
             state="online" if online else "offline",
-            icon="mdi:router-network" if is_cco else (
+            icon="mdi:router-network" if is_cco and online else (
                 "mdi:lan-connect" if online else "mdi:lan-disconnect"
             ),
             color="#4caf50" if online else "#f44336",

@@ -36,6 +36,17 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
   Adapter das Schalten ausdrücklich ab, behält sein LED-Schalter den bisherigen
   Zustand, wie beim einzelnen Schalten. Bleibt nur die Bestätigung aus, gilt weiter
   der gewünschte Zustand, weil QCA-Adapter dann oft trotzdem geschaltet haben.
+- Modell und Firmware bleiben sichtbar, auch wenn ein Adapter einmal nicht antwortet.
+  Eine neue Firmware wird innerhalb einer Stunde erkannt.
+- Abgeschnittene Antworten erzeugen keine Geister-Adapter mehr. Gilt ebenso für die
+  ESPHome-Sonde.
+- Ein AV1300-Adapter, der beim ersten Kontakt nicht antwortet, wird später noch erkannt.
+- Ein ausgefallener Hauptadapter erscheint auf dem Grundriss als offline.
+- Netzwerk-Sockets werden auch nach einer abgebrochenen Suche geschlossen.
+- Eine falsche Adresse der Remote-Probe führt im Einrichtungsdialog zu einer Meldung statt
+  zu einem Absturz.
+- Verbraucher-Hinweise erscheinen erst ab vollen 30 % Einbruch.
+- **Diagnose**: Rohantworten maskieren auch Parameterwerte und Qualcomm-Verbindungsdaten.
 
 ## [261217] - 2026-12-17
 

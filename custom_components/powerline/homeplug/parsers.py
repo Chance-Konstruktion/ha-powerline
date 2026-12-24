@@ -20,7 +20,10 @@ def parse_discover_cnf(data: bytes) -> list[dict]:
     for _ in range(n):
         if off + 12 > len(data):
             break
-        mac = mac_to_str(data[off:off+6])
+        raw_mac = data[off:off+6]
+        if not any(raw_mac):
+            break  # padding of a reply cut short, not a station
+        mac = mac_to_str(raw_mac)
         tei = data[off+6]
         same_nw = data[off+7] == 1
         off += 12

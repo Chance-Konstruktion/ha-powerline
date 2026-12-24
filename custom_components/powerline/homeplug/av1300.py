@@ -108,6 +108,7 @@ class Av1300Mixin:
             return cache[key]
 
         size = QCA_PIB_SIZE
+        conclusive = True
         for candidate in (AV1300_PIB_SIZE, AVM_PIB_SIZE):
             if candidate <= QCA_PIB_SIZE:
                 continue
@@ -117,14 +118,24 @@ class Av1300Mixin:
             except Exception:      # noqa: BLE001 - a probe must never throw
                 _LOGGER.debug("PIB size probe failed on %s; assuming the "
                               "generic size", mac, exc_info=True)
+                conclusive = False
                 break
             if bigger:
                 size = candidate
                 break
+        if size == QCA_PIB_SIZE and conclusive:
+            # Only remember the generic size when the adapter actually
+            # answered inside it. A silent or unreachable adapter must be
+            # probed again next time instead of being stuck at 9072 bytes.
+            try:
+                conclusive = self._pib_readable(mac, QCA_PIB_SIZE - _PROBE)
+            except Exception:      # noqa: BLE001 - a probe must never throw
+                conclusive = False
         if size != QCA_PIB_SIZE:
             _LOGGER.info("PIB on %s is %d bytes (not the generic %d)",
                          mac, size, QCA_PIB_SIZE)
-        cache[key] = size
+        if conclusive:
+            cache[key] = size
         return size
 
     def _pib_readable(self, mac: str, offset: int) -> bool:
