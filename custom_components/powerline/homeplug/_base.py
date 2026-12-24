@@ -44,6 +44,9 @@ class _HomeplugBase:
         # (and timing out on) device info every single poll.
         self._avm_info: dict[str, dict[str, str]] = {}
         self._info_attempted: set[str] = set()
+        # Learned model/firmware per MAC, copied onto the fresh device dict of
+        # every poll so a second discovery does not query (and lose) them again.
+        self._device_info_cache: dict[str, dict[str, str]] = {}
         # MACs whose network role (CCo MAC) we already queried this session,
         # and the CCo MAC each adapter reported.
         self._roles_attempted: set[str] = set()

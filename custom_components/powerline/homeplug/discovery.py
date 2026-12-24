@@ -691,6 +691,13 @@ class DiscoveryMixin:
             # out on adapters that don't answer). Try each adapter only once
             # per session instead of every poll.
             dev = devices[mac]
+            cache = getattr(self, "_device_info_cache", None)
+            if cache is None:
+                cache = self._device_info_cache = {}
+            cached = cache.get(mac, {})
+            for key in ("model", "firmware_ver"):
+                if not dev.get(key) and cached.get(key):
+                    dev[key] = cached[key]
             if uses_1220e_checks(mac) and self._mac_chipset(mac) != "broadcom":
                 if (dev.get("_local_responder") or dev.get("same_network") is True
                         or (dev.get("tx_rate") or 0) > 0 or (dev.get("rx_rate") or 0) > 0):
@@ -751,3 +758,8 @@ class DiscoveryMixin:
                                 # Let FritzMixin recognise AVM "Custom" firmware
                                 # (e.g. "...-CS") on AVM OUIs we don't list.
                                 self.note_firmware(mac, ver)
+
+            cached = cache.setdefault(mac, {})
+            for key in ("model", "firmware_ver"):
+                if devices[mac].get(key):
+                    cached[key] = devices[mac][key]

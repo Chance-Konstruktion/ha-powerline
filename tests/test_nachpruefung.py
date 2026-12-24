@@ -42,3 +42,38 @@ def test_parse_mx_nw_info_cnf_multiple_13_byte_stations():
     ]
     assert [station["tei"] for station in stations] == [5, 6]
     assert [(station["tx_rate"], station["rx_rate"]) for station in stations] == [(0, 0), (0, 0)]
+
+
+def _param_reply(value: bytes) -> bytes:
+    return _mx_frame(0xA05D, bytes((1, len(value), 0)) + value)
+
+
+def test_device_info_is_cached_across_fresh_poll_dicts():
+    mac = "B0:19:21:F5:DB:A7"
+    hp = _MODULE.HomeplugAV("eth0")
+    hp._sock_mx = object()
+    hp._sock_hpav = object()
+    hp._mark_chipset(mac, "broadcom")
+    replies = [
+        [(0xA05D, mac, _param_reply(b"TL-PA9020"))],
+        [(0xA05D, mac, _param_reply(b"1.2.3"))],
+    ]
+    calls = {"n": 0}
+
+    def send_recv(*args, **kwargs):
+        index = calls["n"]
+        calls["n"] += 1
+        return replies[index] if index < len(replies) else []
+
+    hp._send_recv = send_recv
+    first = {mac: hp._new_dev(mac)}
+    hp._fetch_device_info(first)
+    assert first[mac]["model"] == "TL-PA9020"
+    assert first[mac]["firmware_ver"] == "1.2.3"
+
+    calls_before = calls["n"]
+    second = {mac: hp._new_dev(mac)}
+    hp._fetch_device_info(second)
+    assert second[mac]["model"] == "TL-PA9020"
+    assert second[mac]["firmware_ver"] == "1.2.3"
+    assert calls["n"] == calls_before
