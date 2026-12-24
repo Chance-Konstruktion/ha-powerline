@@ -83,6 +83,7 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 - **Topologie-Karte: fehlende oder unerwartete Angaben vom Backend brechen die Anzeige nicht mehr.** Leere Knoten- oder Kantenlisten, fehlende Namen und ein kaputter Verlauf werden übergangen statt als Fehler oder „NaN“ zu erscheinen.
 - **Topologie-Karte: Backend-Werte landen nicht mehr ungefiltert als HTML in der Karte.** Eine kaputte `offline_adapters`-Angabe mit HTML-Inhalt wird ignoriert statt eingefügt; Analysewerte werden nur noch als Zahlen dargestellt.
 - **Topologie-Karte: fehlgeschlagene Schaltbefehle gelten nicht mehr als Erfolg.** Lehnt Home Assistant einen Schalter-, Auswahl- oder Knopfbefehl ab, springt der Schalter zurück und die Karte zeigt eine Fehlermeldung statt scheinbarem Erfolg.
+- **Topologie: eine gemessene Rate 0 gilt als unbekannt statt als schwach.** Die Karte zeigt dafür keinen falschen „schwach“-Eindruck mehr; die vorhandenen Schwellwerttests prüfen nur Raten ab 1 und bleiben gültig.
 
 ## [261217] - 2026-12-17
 

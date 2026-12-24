@@ -236,3 +236,22 @@ def test_remote_probe_truncated_http_response_is_probe_error():
     finally:
         server.close()
         thread.join(timeout=5)
+
+
+def test_topology_zero_measured_rate_is_unknown_not_poor():
+    from datetime import datetime, timezone
+
+    from custom_components.powerline.topology import TopologyManager
+
+    assert TopologyManager._link_quality(0) == "unknown"
+    dev = lambda mac: {
+        "mac": mac, "same_network": True, "tx_rate": 0, "rx_rate": 0, "_online": True,
+    }
+    topology = TopologyManager().update(
+        {"AA:BB:CC:DD:EE:01": dev("AA:BB:CC:DD:EE:01"),
+         "AA:BB:CC:DD:EE:02": dev("AA:BB:CC:DD:EE:02")},
+        links={("AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02"): {"tx_rate": 0, "rx_rate": 0}},
+        now=datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc),
+    )
+    assert topology["edges"][0]["average_rate"] == 0
+    assert topology["edges"][0]["link_quality"] == "unknown"
