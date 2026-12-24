@@ -1,6 +1,7 @@
 """Nachprüfung durch DeepSeek: jeder Test war vor der Korrektur rot."""
 
 import struct
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -77,3 +78,40 @@ def test_device_info_is_cached_across_fresh_poll_dicts():
     assert second[mac]["model"] == "TL-PA9020"
     assert second[mac]["firmware_ver"] == "1.2.3"
     assert calls["n"] == calls_before
+
+
+def _open_spy(opened):
+    def fake_open_socket(self, ethertype, retries=2):
+        sock = MagicMock()
+        opened.append(sock)
+        return sock
+    return fake_open_socket
+
+
+def test_discover_closes_sockets_when_send_fails():
+    hp = _MODULE.HomeplugAV("eth0")
+    opened = []
+    with patch.object(_MODULE.HomeplugAV, "_open_socket", _open_spy(opened)), \
+         patch.object(hp, "_send_recv", side_effect=OSError("send: network is down")), \
+         pytest.raises(OSError):
+        hp.discover(0.1)
+
+    assert len(opened) == 2
+    for sock in opened:
+        sock.close.assert_called_once()
+
+
+def test_discover_closes_first_socket_when_second_open_fails():
+    hp = _MODULE.HomeplugAV("eth0")
+    sock = MagicMock()
+
+    def fake_open(self, ethertype, retries=2):
+        if ethertype == _MODULE.ETHERTYPE_HPAV:
+            return sock
+        raise OSError("no interface")
+
+    with patch.object(_MODULE.HomeplugAV, "_open_socket", fake_open):
+        assert hp.discover(0.1) == []
+
+    sock.close.assert_called_once()
+    assert hp._sock_hpav is None
