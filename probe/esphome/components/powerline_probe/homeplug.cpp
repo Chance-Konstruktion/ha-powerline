@@ -959,6 +959,48 @@ void Engine::fetch_network_roles(DevList &devices) {
   }
 }
 
+// vs_sw_ver confirmation body as avm_info.parse_confirmation/version_text:
+// only a complete, printable version of the declared length counts.
+static bool parse_vs_sw_ver_cnf(const uint8_t *d, size_t n, uint8_t mmv, std::string &out) {
+  if (mmv > 1)
+    return false;
+  size_t base = ETH_HDR + 3 + (mmv == 1 ? 2 : 0);
+  if (n < base + 6)
+    return false;
+  if (d[14] != mmv || d[15] != 0x01 || d[16] != 0xA0)
+    return false;
+  if (mmv == 1 && d[17] != 0)
+    return false;
+  if (d[base] != 0x00 || d[base + 1] != 0xB0 || d[base + 2] != 0x52 || d[base + 3] != 0)
+    return false;
+  size_t body = base + 4;
+  size_t bn = n - body;
+  if (bn < 2)
+    return false;
+  size_t ver_len = d[body + 1];
+  if (ver_len == 0 || ver_len > bn - 2)
+    return false;
+  size_t end = ver_len;
+  while (end > 0 && d[body + 2 + end - 1] == 0)
+    end--;
+  if (end == 0)
+    return false;
+  for (size_t i = 0; i < end; i++) {
+    uint8_t c = d[body + 2 + i];
+    if (c < 32 || c > 126)
+      return false;
+  }
+  size_t b = 0, e = end;
+  while (b < e && d[body + 2 + b] == ' ')
+    b++;
+  while (e > b && d[body + 2 + e - 1] == ' ')
+    e--;
+  if (b == e)
+    return false;
+  out.assign(reinterpret_cast<const char *>(d + body + 2 + b), e - b);
+  return true;
+}
+
 void Engine::fetch_device_info(DevList &devices) {
   std::vector<Mac> macs;
   for (auto &dv : devices.v)
@@ -1004,13 +1046,9 @@ void Engine::fetch_device_info(DevList &devices) {
                   [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
                     if (mmtype != VS_SW_VER_CNF)
                       return;
-                    size_t off = ETH_HDR + HPAV_MME_HDR + 3;
-                    if (n > off + 3 && d[off] == 0) {
-                      size_t ver_len = d[off + 2];
-                      size_t avail = n - (off + 3);
-                      devices.find(mac)->firmware_ver =
-                          rstrip_nul(ascii_ignore(d + off + 3, std::min(ver_len, avail)));
-                    }
+                    std::string ver;
+                    if (parse_vs_sw_ver_cnf(d, n, 1, ver))
+                      devices.find(mac)->firmware_ver = ver;
                   });
       }
     }

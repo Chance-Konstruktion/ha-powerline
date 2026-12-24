@@ -63,3 +63,7 @@ def test_probe_phy_rate_flag_matches_python(host_test):
 
 def test_probe_bad_param_reply_matches_python(host_test):
     _probe_scenario(host_test, "bad_param_reply")
+
+
+def test_probe_bad_sw_ver_matches_python(host_test):
+    _probe_scenario(host_test, "bad_sw_ver")

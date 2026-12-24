@@ -1,0 +1,9 @@
+# VS_SW_VER confirmations with a cut-short body or bad header yield no firmware
+own 02:00:00:00:00:99
+on 88e1 0014 bcast
+reply 0 3C:52:A1:A9:1C:4F 88e1 0115000000019ca2f4b0e7c0010100000000
+on 88e1 a000 3C:52:A1:A9:1C:4F
+reply 0 3C:52:A1:A9:1C:4F 88e1 0101a0000000b05200000b4d41
+on 88e1 a000 9C:A2:F4:B0:E7:C0
+reply 0 9C:A2:F4:B0:E7:C0 88e1 0101a0010000b05200000b4d41432d514341373432300000
+call discover 2

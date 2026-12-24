@@ -367,6 +367,18 @@ def bad_param_reply():
     s.save()
 
 
+def bad_sw_ver():
+    s = Scenario("bad_sw_ver", "VS_SW_VER confirmations with a cut-short body or bad header yield no firmware")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(QA, 0x88E1, discover_cnf((QB, True)))
+    s.on(0x88E1, 0xA000, QA)
+    s.reply(QA, 0x88E1, hpav_body(0xA001, b"\x00\x00\x0bMA", vs=True))
+    s.on(0x88E1, 0xA000, QB)
+    s.reply(QB, 0x88E1, "0101a0010000b05200000b" + "MAC-QCA7420".encode().hex() + "0000")
+    s.raw("call discover 2")
+    s.save()
+
+
 def empty():
     s = Scenario("empty", "nothing answers")
     s.raw("call discover 1")
@@ -402,6 +414,6 @@ if __name__ == "__main__":
     for fn in (broadcom_two, passive_6046, passive_6046_keeps_queried, qca_and_silent, qca_pure,
                qca_av1300_variants, mixed, fallback_linkstats,
                fallback_nwinfo, broadcom_neighbour, fallback_qca_stats, empty,
-               short_station_list, odd_strings, phy_rate_flag, bad_param_reply):
+               short_station_list, odd_strings, phy_rate_flag, bad_param_reply, bad_sw_ver):
         fn()
     print("written to", OUT)
