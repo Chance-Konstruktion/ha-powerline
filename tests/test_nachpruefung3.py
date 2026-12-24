@@ -67,3 +67,7 @@ def test_probe_bad_param_reply_matches_python(host_test):
 
 def test_probe_bad_sw_ver_matches_python(host_test):
     _probe_scenario(host_test, "bad_sw_ver")
+
+
+def test_probe_sw_ver_ignores_wrong_source(host_test):
+    _probe_scenario(host_test, "sw_ver_wrong_src")

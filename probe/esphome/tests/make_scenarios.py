@@ -379,6 +379,16 @@ def bad_sw_ver():
     s.save()
 
 
+def sw_ver_wrong_src():
+    s = Scenario("sw_ver_wrong_src", "a VS_SW_VER confirmation from another station is ignored")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(QA, 0x88E1, discover_cnf((QB, True)))
+    s.on(0x88E1, 0xA000, QA, at=(14, "01"))
+    s.reply(STRANGER, 0x88E1, hpav_body(0xA001, b"\x00\x00\x0bBOGUS-VER11", vs=True))
+    s.raw("call discover 2")
+    s.save()
+
+
 def empty():
     s = Scenario("empty", "nothing answers")
     s.raw("call discover 1")
@@ -414,6 +424,6 @@ if __name__ == "__main__":
     for fn in (broadcom_two, passive_6046, passive_6046_keeps_queried, qca_and_silent, qca_pure,
                qca_av1300_variants, mixed, fallback_linkstats,
                fallback_nwinfo, broadcom_neighbour, fallback_qca_stats, empty,
-               short_station_list, odd_strings, phy_rate_flag, bad_param_reply, bad_sw_ver):
+               short_station_list, odd_strings, phy_rate_flag, bad_param_reply, bad_sw_ver, sw_ver_wrong_src):
         fn()
     print("written to", OUT)

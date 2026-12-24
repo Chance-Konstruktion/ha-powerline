@@ -1042,7 +1042,7 @@ void Engine::fetch_device_info(DevList &devices) {
     if (cs == Chip::QUALCOMM || cs == Chip::UNKNOWN) {
       if (devices.find(mac)->firmware_ver.empty()) {
         Bytes frame = build_qca_frame(mac, src_mac_, VS_SW_VER_REQ);
-        send_recv(ETHERTYPE_HPAV, frame, 1500, nullptr, -1,
+        send_recv(ETHERTYPE_HPAV, frame, 1500, &mac, -1,
                   [&](uint16_t mmtype, const Mac &, const uint8_t *d, size_t n) {
                     if (mmtype != VS_SW_VER_CNF)
                       return;

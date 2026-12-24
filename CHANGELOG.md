@@ -66,6 +66,7 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 - **ESPHome-Sonde: Link-Raten mit Flag-Bit stimmen mit der Integration überein.** Adapter, die Raten mit Bit 11 melden, erscheinen in der Sonde nicht mehr mit 0 Mbit/s.
 - **ESPHome-Sonde: kaputte Parameterantworten liefern keine geratenen Werte.** Eine Antwort mit falscher Länge ergibt keinen Modell- oder Firmwarenamen mehr aus Restbytes.
 - **ESPHome-Sonde: abgeschnittene oder falsch aufgebaute Firmware-Antworten ergeben keinen Firmwaretext mehr.** Ein Nutzer sieht statt geratener Bruchstücke höchstens eine leere Firmware-Angabe.
+- **ESPHome-Sonde: Firmware-Antworten fremder Stationen werden ignoriert.** Die Sonde übernimmt ein VS_SW_VER nur noch vom gefragten Adapter, nicht mehr von einem anderen Teilnehmer.
 
 ## [261217] - 2026-12-17
 

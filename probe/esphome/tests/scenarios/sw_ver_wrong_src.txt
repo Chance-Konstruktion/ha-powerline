@@ -1,0 +1,7 @@
+# a VS_SW_VER confirmation from another station is ignored
+own 02:00:00:00:00:99
+on 88e1 0014 bcast
+reply 0 3C:52:A1:A9:1C:4F 88e1 0115000000019ca2f4b0e7c0010100000000
+on 88e1 a000 3C:52:A1:A9:1C:4F at=14:01
+reply 0 00:11:22:33:44:55 88e1 0101a0000000b05200000b424f4755532d5645523131
+call discover 2
