@@ -115,3 +115,18 @@ def test_discover_closes_first_socket_when_second_open_fails():
 
     sock.close.assert_called_once()
     assert hp._sock_hpav is None
+
+
+def test_pib_size_probe_is_retried_after_a_transient_failure():
+    from custom_components.powerline.homeplug.av1300 import AV1300_PIB_SIZE
+
+    mac = "3C:52:A1:A9:1C:4F"
+    hp = _MODULE.HomeplugAV("eth0")
+    with patch.object(hp, "_qca_read_chunk", side_effect=OSError("timeout")):
+        assert hp._pib_size(mac) == _MODULE.QCA_PIB_SIZE
+
+    def fake_chunk(dst, mac, offset, clen):
+        return b"\x00" * clen if offset + clen <= AV1300_PIB_SIZE else None
+
+    with patch.object(hp, "_qca_read_chunk", side_effect=fake_chunk):
+        assert hp._pib_size(mac) == AV1300_PIB_SIZE
