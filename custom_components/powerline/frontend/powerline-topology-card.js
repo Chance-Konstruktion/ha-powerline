@@ -316,23 +316,29 @@
 
     set hass(hass) {
       this._hass = hass;
-      if (!this._config) return;
+      // Home Assistant also updates cards it has hidden; those must not poll.
+      if (!this._config || !this.isConnected) return;
       // hass updates arrive on every state change; only refetch on our own
       // schedule so we don't hammer the websocket.
       const now = Date.now();
       if (now - this._lastFetch > this._config.refresh_interval * 1000) {
         this._fetch();
       }
-      if (!this._timer) {
-        this._timer = setInterval(
-          () => this._fetch(),
-          this._config.refresh_interval * 1000
-        );
-      }
+      this._startTimer();
+    }
+
+    _startTimer() {
+      if (this._timer) return;
+      this._timer = setInterval(
+        () => this._fetch(),
+        this._config.refresh_interval * 1000
+      );
     }
 
     connectedCallback() {
-      if (this._hass) this._fetch();
+      if (!this._hass || !this._config) return;
+      this._fetch();
+      this._startTimer();
     }
 
     disconnectedCallback() {
@@ -340,21 +346,25 @@
         clearInterval(this._timer);
         this._timer = null;
       }
+      this._drag = null; // its pointerup will never arrive
     }
 
     async _fetch() {
       if (!this._hass || this._fetchInFlight) return;
-      if (!this._layoutLoaded) await this._fetchLayout();
       this._fetchInFlight = true;
       this._lastFetch = Date.now();
       const msg = { type: "powerline/topology" };
       if (this._config.entry_id) msg.entry_id = this._config.entry_id;
       try {
+        if (!this._layoutLoaded && !this._drag) await this._fetchLayout();
         const topology = await this._hass.callWS(msg);
         this._error = null;
         this._setTopology(topology);
       } catch (err) {
         this._error = (err && err.message) || "topology request failed";
+        // Without a loaded config entry the layout comes back empty. Ask again,
+        // or the next drag would overwrite the saved one.
+        this._layoutLoaded = false;
         this._render();
       } finally {
         this._fetchInFlight = false;
@@ -362,20 +372,17 @@
     }
 
     async _fetchLayout() {
-      this._layoutLoaded = true;
       const msg = { type: "powerline/topology/layout/get" };
       if (this._config.entry_id) msg.entry_id = this._config.entry_id;
-      try {
-        const layout = await this._hass.callWS(msg);
-        this._userLayout = {
-          positions: (layout && layout.positions) || {},
-          background: (layout && layout.background) || null,
-          iconScale: (layout && Number(layout.icon_scale)) || 1,
-          iconStyle: (layout && layout.icon_style) === "claude" ? "claude" : "chatgpt",
-        };
-      } catch (err) {
-        this._userLayout = { positions: {}, background: null, iconScale: 1, iconStyle: "chatgpt" };
-      }
+      const layout = await this._hass.callWS(msg);
+      this._userLayout = {
+        positions: (layout && layout.positions) || {},
+        background: (layout && layout.background) || null,
+        iconScale: (layout && Number(layout.icon_scale)) || 1,
+        iconStyle: (layout && layout.icon_style) === "claude" ? "claude" : "chatgpt",
+      };
+      this._layoutLoaded = true;
+      if (this._topology) this._layout();
     }
 
     // Persist the current layout. `patch` carries only what changed
@@ -403,17 +410,19 @@
 
     async _fetchHistory(edge, hours) {
       if (!this._hass) return;
-      const key = `${edge.source}|${edge.destination}`;
+      const key = this._edgeKey(edge);
       this._historyHours = hours;
       this._historyLoading = true;
       this._render();
       try {
-        const result = await this._hass.callWS({
+        const msg = {
           type: "powerline/topology/history",
           source: edge.source,
           destination: edge.destination,
           hours,
-        });
+        };
+        if (this._config.entry_id) msg.entry_id = this._config.entry_id;
+        const result = await this._hass.callWS(msg);
         this._history = { key, hours, series: result.series || [] };
       } catch (err) {
         this._history = { key, hours, series: [] };
@@ -423,6 +432,17 @@
       }
     }
 
+    // Edges are identified by their endpoints: their index shifts as soon as
+    // another link appears or disappears.
+    _edgeKey(edge) {
+      return `${edge.source}|${edge.destination}`;
+    }
+
+    _selectedEdge() {
+      if (!this._selected || this._selected.kind !== "edge") return undefined;
+      return this._topology.edges.find((e) => this._edgeKey(e) === this._selected.id);
+    }
+
     _setTopology(topology) {
       const oldMacs = this._topology
         ? this._topology.nodes.map((n) => n.mac).join()
@@ -430,9 +450,6 @@
       const newMacs = topology.nodes.map((n) => n.mac).join();
       this._topology = topology;
       if (oldMacs !== newMacs) this._layout();
-      // A background refresh must never yank the graph out from under an
-      // in-progress drag or the arrange toolbar.
-      if (this._drag) return;
       this._render();
     }
 
@@ -527,6 +544,9 @@
     // ── Rendering ──────────────────────────────────────────
 
     _render() {
+      // Rebuilding the DOM would tear the adapter away from the pointer and
+      // lose the drag; the drop renders whatever changed in the meantime.
+      if (this._drag) return;
       const style = `
         :host { display: block; }
         ha-card { overflow: hidden; }
@@ -832,7 +852,7 @@
         const sel =
           this._selected &&
           this._selected.kind === "edge" &&
-          this._selected.id === i;
+          this._selected.id === this._edgeKey(e);
         parts.push(
           `<line class="edge" data-edge="${i}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"` +
             ` stroke="${color}" stroke-width="${sel ? width + 2 : width}"` +
@@ -975,16 +995,16 @@
       if (analysis.worst_link && analysis.worst_link.average_rate > 0) {
         const w = analysis.worst_link;
         parts.push(
-          `<span>🐢 ${this._t("analysis_worst")}: ${this._nodeName(w.source)} ↔ ${this._nodeName(
-            w.destination
+          `<span>🐢 ${this._t("analysis_worst")}: ${this._escape(
+            `${this._nodeName(w.source)} ↔ ${this._nodeName(w.destination)}`
           )} (${w.average_rate} Mbit/s)</span>`
         );
       }
       if (analysis.most_unstable_link) {
         const u = analysis.most_unstable_link;
         parts.push(
-          `<span>📉 ${this._t("analysis_unstable")}: ${this._nodeName(u.source)} ↔ ${this._nodeName(
-            u.destination
+          `<span>📉 ${this._t("analysis_unstable")}: ${this._escape(
+            `${this._nodeName(u.source)} ↔ ${this._nodeName(u.destination)}`
           )} (±${Math.round(u.instability * 100)}%)</span>`
         );
       }
@@ -995,7 +1015,7 @@
     }
 
     _renderHistory(edge) {
-      const key = `${edge.source}|${edge.destination}`;
+      const key = this._edgeKey(edge);
       const ranges = [
         [1, "1 h"],
         [24, "24 h"],
@@ -1194,7 +1214,7 @@
           controls = this._renderAdapterControls(node.mac);
         }
       } else {
-        const edge = this._topology.edges[this._selected.id];
+        const edge = this._selectedEdge();
         if (!edge) return "";
         rows.push([
           this._t("connection"),
@@ -1217,7 +1237,7 @@
         .join("");
       let history = "";
       if (this._selected.kind === "edge") {
-        const edge = this._topology.edges[this._selected.id];
+        const edge = this._selectedEdge();
         if (edge) history = this._renderHistory(edge);
       }
       // For an adapter the controls sit above the info block (as requested);
@@ -1248,24 +1268,22 @@
       });
       this.shadowRoot.querySelectorAll("[data-edge]").forEach((el) => {
         el.addEventListener("click", () => {
-          const idx = Number(el.getAttribute("data-edge"));
+          const edge = this._topology.edges[Number(el.getAttribute("data-edge"))];
+          if (!edge) return;
+          const key = this._edgeKey(edge);
           const deselect =
             this._selected &&
             this._selected.kind === "edge" &&
-            this._selected.id === idx;
-          this._selected = deselect ? null : { kind: "edge", id: idx };
+            this._selected.id === key;
+          this._selected = deselect ? null : { kind: "edge", id: key };
           this._history = null;
           this._render();
-          if (!deselect) {
-            const edge = this._topology.edges[idx];
-            if (edge) this._fetchHistory(edge, this._historyHours);
-          }
+          if (!deselect) this._fetchHistory(edge, this._historyHours);
         });
       });
       this.shadowRoot.querySelectorAll(".ranges button").forEach((el) => {
         el.addEventListener("click", () => {
-          if (!this._selected || this._selected.kind !== "edge") return;
-          const edge = this._topology.edges[this._selected.id];
+          const edge = this._selectedEdge();
           if (edge) this._fetchHistory(edge, Number(el.getAttribute("data-hours")));
         });
       });
@@ -1335,7 +1353,7 @@
     _refreshGraphSvg() {
       const graph = this.shadowRoot.querySelector(".graph");
       const svg = graph && graph.querySelector("svg");
-      if (!graph || !svg) return;
+      if (!graph || !svg || this._drag) return;
       const tmp = document.createElement("div");
       tmp.innerHTML = this._renderSvg();
       const fresh = tmp.querySelector("svg");
@@ -1359,7 +1377,11 @@
           const canvas = document.createElement("canvas");
           canvas.width = w;
           canvas.height = h;
-          canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+          const ctx = canvas.getContext("2d");
+          // JPEG has no transparency: without a ground it would turn black.
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
           // JPEG keeps photographic floor plans compact; PNG would balloon.
           let dataUrl = canvas.toDataURL("image/jpeg", 0.82);
           if (dataUrl.length > 4 * 1024 * 1024) {
@@ -1400,6 +1422,7 @@
       this.shadowRoot.querySelectorAll("[data-node]").forEach((el) => {
         el.style.cursor = "grab";
         el.addEventListener("pointerdown", (ev) => {
+          if (ev.button) return; // a context menu can swallow the pointerup
           ev.preventDefault();
           const mac = el.getAttribute("data-node");
           const base = this._positions[mac] || { x: 0, y: 0 };
@@ -1437,8 +1460,8 @@
             const p = this._positions[mac];
             this._userLayout.positions[mac] = { x: p.x, y: p.y };
             this._saveLayout({ positions: this._userLayout.positions });
-            this._render(); // redraw edges/labels at final position
           }
+          this._render(); // redraw edges/labels at final position
         };
         el.addEventListener("pointerup", end);
         el.addEventListener("pointercancel", end);
