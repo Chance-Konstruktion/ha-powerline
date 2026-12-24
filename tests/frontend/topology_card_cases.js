@@ -383,6 +383,26 @@ const CASES = {
     assert.equal(card.shadowRoot.querySelector("[data-select]"), select, "offenes Auswahlmenü wurde ersetzt");
   },
 
+  async edges_are_keyboard_reachable(env) {
+    const hass = fakeHass({
+      nodes: [node(A, "Adapter A"), node(B, "Adapter B")],
+      edges: [edge(A, B, 500)],
+      analysis: {},
+    });
+    const card = await show(env, hass);
+    const e = card.shadowRoot.querySelector("[data-edge]");
+    assert.equal(e.getAttribute("tabindex"), "0");
+    assert.equal(e.getAttribute("role"), "button");
+    assert.match(e.getAttribute("aria-label"), /Adapter A/);
+    e.fire("keydown", { key: "Enter" });
+    await settle();
+    const details = () => card.shadowRoot.html.split('class="details"')[1] || "";
+    assert.match(details(), /500 Mbit\/s/);
+    card.shadowRoot.querySelector("[data-edge]").fire("keydown", { key: " " });
+    await settle();
+    assert.doesNotMatch(details(), /500 Mbit\/s/);
+  },
+
   async adapters_are_keyboard_reachable(env) {
     const hass = fakeHass({ nodes: [node(A, "Adapter A"), node(B, "Adapter B")], edges: [], analysis: {} });
     const card = await show(env, hass);
