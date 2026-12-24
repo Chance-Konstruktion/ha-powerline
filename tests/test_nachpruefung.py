@@ -173,7 +173,8 @@ def test_raw_frames_mask_get_param_values_and_qca_link_stats():
         assert foreign_nid.hex() not in frame_hex, label
 
 
-def test_mixed_led_table_reports_unknown_state():
+def test_mixed_led_table_follows_its_first_byte():
+    """Original QCA7420 firmware (TL-WPA4220 V5, FRITZ 530E) ships a mixed table."""
     from custom_components.powerline.homeplug.av1300 import AV1300_PIB_SIZE
     from custom_components.powerline.homeplug.const import QCA_LED_OFFSETS
     from custom_components.powerline.homeplug.fritz import (
@@ -201,7 +202,7 @@ def test_mixed_led_table_reports_unknown_state():
              patch.object(hp, "_pib_size", return_value=size), \
              patch.object(hp, "_qca_read_pib", return_value=bytes(pib)):
             states = hp.query_device_states([mac])
-        assert states[mac]["led"] is None, mac
+        assert states[mac]["led"] is True, mac
 
 
 def test_parse_mx_get_param_cnf_rejects_invalid_or_truncated_value():

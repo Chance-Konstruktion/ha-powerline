@@ -42,7 +42,6 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
   ESPHome-Sonde.
 - Ein AV1300-Adapter, der beim ersten Kontakt nicht antwortet, wird später noch erkannt.
 - Ein ausgefallener Hauptadapter erscheint auf dem Grundriss als offline.
-- Unklare LED-Werte werden verworfen statt geraten.
 - Netzwerk-Sockets werden auch nach einer abgebrochenen Suche geschlossen.
 - Eine falsche Adresse der Remote-Probe führt im Einrichtungsdialog zu einer Meldung statt
   zu einem Absturz.
