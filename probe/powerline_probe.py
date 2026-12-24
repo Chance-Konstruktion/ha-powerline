@@ -21,6 +21,7 @@ import argparse
 import hmac
 import json
 import logging
+import math
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -68,6 +69,8 @@ class Probe:
                 "interface": self.hp.interface}
 
     def discover(self, timeout: float) -> dict:
+        if math.isnan(timeout):
+            raise ValueError("timeout must not be NaN")
         timeout = min(max(timeout, MIN_TIMEOUT), MAX_TIMEOUT)
         with self.lock:
             devices = self.hp.discover(timeout)

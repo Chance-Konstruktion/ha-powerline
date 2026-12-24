@@ -1,10 +1,16 @@
 """Nachprüfung durch DeepSeek: jeder Test war vor der Korrektur rot."""
 
+import importlib.util
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
+import threading
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -117,3 +123,62 @@ def test_probe_caches_stay_bounded(engine_checks):
 
 def test_probe_fritz_pib_matches_python(host_test):
     _probe_scenario(host_test, "fritz_avm_state")
+
+
+def _load_probe_module():
+    spec = importlib.util.spec_from_file_location(
+        "powerline_probe_under_test", ROOT / "probe" / "powerline_probe.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+powerline_probe = _load_probe_module()
+
+
+class FakeProbeHomeplug:
+    interface = "eth0"
+
+    def __init__(self):
+        self.plc_links = {}
+        self.timeouts = []
+        self.state_calls = []
+
+    def discover(self, timeout):
+        self.timeouts.append(timeout)
+        return [{"mac": "AA:BB:CC:DD:EE:01"}]
+
+    def query_device_states(self, macs):
+        self.state_calls.append(list(macs))
+        return {mac: {"led": None, "qos": None, "power_saving": None} for mac in macs}
+
+
+@pytest.fixture
+def probe_server():
+    fake = FakeProbeHomeplug()
+    probe = powerline_probe.Probe(fake, token=None)
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0), powerline_probe.make_handler(probe)
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}", fake, server.server_address[1]
+    server.shutdown()
+    server.server_close()
+
+
+def _http_get(url, path):
+    try:
+        with urllib.request.urlopen(url + path, timeout=5) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        return err.code, json.loads(err.read().decode("utf-8"))
+
+
+def test_probe_rejects_nan_timeout(probe_server):
+    url, fake, _ = probe_server
+    status, body = _http_get(url, "/v1/discover?timeout=nan")
+    assert status == 400, body
+    assert fake.timeouts == []
+
