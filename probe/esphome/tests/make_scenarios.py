@@ -399,6 +399,22 @@ def sw_ver_mmv0():
     s.save()
 
 
+def fritz_avm_state():
+    s = Scenario("fritz_avm_state", "AVM FRITZ!Powerline PIB: AVM-sized PIB uses AVM LED offsets and no power-saving guess")
+    fritz = "5C:49:79:11:22:33"
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(fritz, 0x88E1, discover_cnf())
+    s.on(0x88E1, 0xA038, fritz)
+    s.reply(fritz, 0x88E1,
+            "0139a0000000b052000052000001788862a27e690a00000f0a0000000000" + mac(fritz).hex() + "12" + "00" * 44 + struct.pack("<II", 124, 140).hex())
+    s.raw("call discover 2")
+    s.raw(f"pib {fritz} 2644 00")
+    s.raw(f"pibset {fritz} 1f2b 42")
+    s.raw(f"pibset {fritz} 21ea 01")
+    s.raw(f"call states {fritz}")
+    s.save()
+
+
 def empty():
     s = Scenario("empty", "nothing answers")
     s.raw("call discover 1")
@@ -434,6 +450,6 @@ if __name__ == "__main__":
     for fn in (broadcom_two, passive_6046, passive_6046_keeps_queried, qca_and_silent, qca_pure,
                qca_av1300_variants, mixed, fallback_linkstats,
                fallback_nwinfo, broadcom_neighbour, fallback_qca_stats, empty,
-               short_station_list, odd_strings, phy_rate_flag, bad_param_reply, bad_sw_ver, sw_ver_wrong_src, sw_ver_mmv0):
+               short_station_list, odd_strings, phy_rate_flag, bad_param_reply, bad_sw_ver, sw_ver_wrong_src, sw_ver_mmv0, fritz_avm_state):
         fn()
     print("written to", OUT)

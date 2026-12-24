@@ -73,6 +73,7 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 - **ESPHome-Sonde begrenzt die Discovery-Zeit wie die Integration.** Auf ein stummes Netz mit mehreren Adaptern antwortet die Sonde innerhalb des Client-Zeitlimits, statt länger als eine Minute zu blockieren.
 - **ESPHome-Sonde behält Modell und Firmware über stumme Abfragen.** Bleibt eine Info-Antwort aus, bleiben die zuletzt gelesenen Werte sichtbar; innerhalb einer Stunde fragt die Sonde sie nicht erneut ab, danach schon.
 - **ESPHome-Sonde begrenzt ihre Merklisten.** Auch viele wechselnde Stationen lassen den Speicher der Sonde nicht mehr unbegrenzt wachsen; alte Einträge werden verdrängt.
+- **ESPHome-Sonde liest FRITZ!Powerline-Zustände wie die Integration.** Bei AVM-Adaptern mit AVM-großem PIB zählen die AVM-LED-Bytes, und Energiesparen bleibt unbekannt statt geraten.
 
 ## [261217] - 2026-12-17
 

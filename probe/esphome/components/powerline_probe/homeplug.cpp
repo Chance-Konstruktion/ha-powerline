@@ -1157,6 +1157,16 @@ void Engine::fetch_device_info(DevList &devices) {
 //  state queries (state.py, pib.py read path, av1300.py read path)
 // ---------------------------------------------------------------------------
 
+static bool is_fritz_mac(const Mac &m) {
+  static const char *const prefixes[] = {"5C:49:79", "F0:B0:14", "9C:C7:A6", "38:10:D5",
+                                         "C0:25:06", "E0:28:6D", "00:04:0E"};
+  std::string text = mac_to_str(m);
+  for (const char *prefix : prefixes)
+    if (text.compare(0, 8, prefix) == 0)
+      return true;
+  return false;
+}
+
 // Module-op read (0xA0B0, op 0x0100) of one PIB chunk.
 bool Engine::qca_read_chunk(const Mac &mac, uint32_t offset, uint32_t clen, Bytes &out) {
   // _QCA_HDR_READ[:21] with the length at 17 and the offset at 19 patched in
@@ -1264,6 +1274,17 @@ static const struct {
 
 std::vector<std::pair<std::string, DeviceState>> Engine::query_states(const std::vector<std::string> &macs) {
   tx_failed_ = false;
+  auto is_fritz = [&](const Mac &m) {
+    if (is_fritz_mac(m))
+      return true;
+    InfoCacheEntry *entry = find_info_cache(m);
+    if (entry == nullptr)
+      return false;
+    std::string fw = entry->firmware_ver;
+    for (auto &c : fw)
+      c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return fw.find("FRITZ") != std::string::npos || fw.find("AVM") != std::string::npos;
+  };
   std::vector<std::pair<std::string, DeviceState>> states;
   std::vector<std::pair<std::string, Mac>> qca_macs, mx_macs;
   for (const std::string &s : macs) {
@@ -1307,6 +1328,10 @@ std::vector<std::pair<std::string, DeviceState>> Engine::query_states(const std:
         for (uint32_t o : QCA_LED_OFFSETS)
           samples.push_back({o, 0});
         samples.push_back({QCA_POWERSAVE_PROBE, 0});
+        if (size == AVM_PIB_SIZE && is_fritz(mac)) {
+          samples.push_back({0x1F0B, 0});
+          samples.push_back({0x1F13, 0});
+        }
       }
       samples.push_back({QCA_QOS_OFFSET, 0});
       samples.push_back({QCA_QOS_OFFSET + 1, 0});
@@ -1329,6 +1354,15 @@ std::vector<std::pair<std::string, DeviceState>> Engine::query_states(const std:
             all1 = false;
         }
         st.led = all0 ? Tri::TRUE_ : (all1 ? Tri::FALSE_ : Tri::NONE);
+      } else if (size == AVM_PIB_SIZE && is_fritz(mac)) {
+        static const uint32_t FRITZ_LED_OFFSETS[7] = {0x1ED3, 0x1EFB, 0x1F03, 0x1F0B,
+                                                      0x1F13, 0x1F1B, 0x1F23};
+        bool plausible = true;
+        for (uint32_t o : FRITZ_LED_OFFSETS)
+          if (at(o) != 0x00 && at(o) != 0x01)
+            plausible = false;
+        if (plausible)
+          st.led = at(FRITZ_LED_OFFSETS[0]) == 0x00 ? Tri::TRUE_ : Tri::FALSE_;
       } else {
         bool plausible = true;
         for (uint32_t o : QCA_LED_OFFSETS)
@@ -1358,6 +1392,8 @@ std::vector<std::pair<std::string, DeviceState>> Engine::query_states(const std:
             all_off = false;
         }
         st.power_saving = all_on ? Tri::TRUE_ : (all_off ? Tri::FALSE_ : Tri::NONE);
+      } else if (size == AVM_PIB_SIZE && is_fritz(mac)) {
+        st.power_saving = Tri::NONE;
       } else {
         st.power_saving = at(QCA_POWERSAVE_PROBE) == 0x01 ? Tri::TRUE_ : Tri::FALSE_;
       }
