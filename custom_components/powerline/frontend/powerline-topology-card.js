@@ -294,6 +294,8 @@
       this._layoutLoaded = false;
       this._editing = false; // "Arrange" mode: drag adapters, set background
       this._drag = null; // active drag {mac, moved}
+      this._activeControl = null; // control the user is currently using
+      this._renderPending = false;
       this._toast = null; // transient status message
     }
 
@@ -396,6 +398,16 @@
       } catch (err) {
         this._showToast((err && err.message) || "save failed");
       }
+    }
+
+    _beginControl(el) {
+      this._activeControl = el;
+    }
+
+    _endControl(el, flush) {
+      if (this._activeControl !== el) return;
+      this._activeControl = null;
+      if (flush && this._renderPending) this._render();
     }
 
     _showToast(text) {
@@ -547,6 +559,13 @@
       // Rebuilding the DOM would tear the adapter away from the pointer and
       // lose the drag; the drop renders whatever changed in the meantime.
       if (this._drag) return;
+      // Same for a slider being dragged or an open selection menu: keep the
+      // control alive and draw the pending change once the user is done.
+      if (this._activeControl) {
+        this._renderPending = true;
+        return;
+      }
+      this._renderPending = false;
       const style = `
         :host { display: block; }
         ha-card { overflow: hidden; }
@@ -1328,14 +1347,21 @@
       }
       const size = this.shadowRoot.querySelector(".size-input");
       if (size) {
+        size.addEventListener("pointerdown", () => this._beginControl(size));
+        size.addEventListener("focus", () => this._beginControl(size));
+        size.addEventListener("blur", () => this._endControl(size, true));
         // Live resize while sliding (redraw only the SVG so the slider keeps
         // focus); persist once the user lets go.
         size.addEventListener("input", () => {
           this._userLayout.iconScale = Number(size.value);
           this._refreshGraphSvg();
         });
-        const commit = () => this._saveLayout({ icon_scale: this._iconScale() });
+        const commit = () => {
+          this._saveLayout({ icon_scale: this._iconScale() });
+          this._endControl(size, false);
+        };
         size.addEventListener("change", commit);
+        size.addEventListener("pointercancel", () => this._endControl(size, false));
       }
       this.shadowRoot.querySelectorAll("[data-icon-style]").forEach((el) => {
         el.addEventListener("click", () => {
@@ -1536,12 +1562,16 @@
         });
       });
       this.shadowRoot.querySelectorAll("[data-select]").forEach((el) => {
+        el.addEventListener("pointerdown", () => this._beginControl(el));
+        el.addEventListener("focus", () => this._beginControl(el));
+        el.addEventListener("blur", () => this._endControl(el, true));
         el.addEventListener("change", () => {
           const entityId = el.getAttribute("data-select");
           this._hass.callService("select", "select_option", {
             entity_id: entityId,
             option: el.value,
           });
+          this._endControl(el, true);
         });
       });
       this.shadowRoot.querySelectorAll("[data-press]").forEach((el) => {

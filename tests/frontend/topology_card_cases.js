@@ -342,6 +342,47 @@ const CASES = {
     assert.ok(last(hass.sent("powerline/topology/layout/set")).background);
   },
 
+  async poll_keeps_active_controls(env) {
+    const hass = fakeHass({ nodes: [node(A)], edges: [], analysis: {} });
+    hass.devices = {
+      devA: { id: "devA", name: "Adapter A", identifiers: [["powerline", A.toLowerCase()]] },
+    };
+    hass.entities = {
+      "switch.a_led": { entity_id: "switch.a_led", device_id: "devA", domain: "switch" },
+      "select.a_qos": { entity_id: "select.a_qos", device_id: "devA", domain: "select" },
+    };
+    hass.states = {
+      "switch.a_led": { entity_id: "switch.a_led", state: "on", attributes: { friendly_name: "Adapter A LED" } },
+      "select.a_qos": {
+        entity_id: "select.a_qos", state: "internet",
+        attributes: { friendly_name: "Adapter A QoS", options: ["internet", "gaming"] },
+      },
+    };
+    hass.callService = async () => {};
+    const card = await show(env, hass);
+    card.shadowRoot.querySelector("[data-edit-toggle]").fire("click");
+    await settle();
+    const size = card.shadowRoot.querySelector(".size-input");
+    assert.ok(size);
+    size.fire("pointerdown");
+    size.fire("focus");
+    await env.run("interval");
+    assert.equal(card.shadowRoot.querySelector(".size-input"), size, "Größenregler wurde während des Ziehens ersetzt");
+    size.fire("pointerup");
+    size.fire("change");
+    size.fire("blur");
+    await settle();
+    card.shadowRoot.querySelector("[data-edit-toggle]").fire("click");
+    await settle();
+    nodeEl(card, A).fire("click");
+    await settle();
+    const select = card.shadowRoot.querySelector("[data-select]");
+    assert.ok(select);
+    select.fire("focus");
+    await env.run("interval");
+    assert.equal(card.shadowRoot.querySelector("[data-select]"), select, "offenes Auswahlmenü wurde ersetzt");
+  },
+
   async sparse_data_renders(env) {
     // Leer, ein einzelner Adapter ohne Angaben, Nachbar, offline.
     const hass = fakeHass({ nodes: [], edges: [], analysis: {} });
