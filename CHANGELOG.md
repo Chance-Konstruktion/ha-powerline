@@ -12,6 +12,22 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
   die ESPHome-Sonde.
 
 ### Fixed
+- **Topologie-Karte: Anordnen geht nicht mehr verloren.** Wer mehrere Adapter zügig nacheinander
+  verschob, dem riss die Meldung „Anordnung gespeichert“ den nächsten Adapter aus der Hand,
+  und seine Position wurde nicht gespeichert.
+- **Topologie-Karte: gespeicherte Anordnung bleibt erhalten.** War die Integration beim Öffnen
+  gerade nicht bereit, fehlten Positionen und Grundriss bis zum Neuladen der Seite, und das
+  nächste Verschieben überschrieb die gespeicherte Anordnung.
+- **Topologie-Karte: die gewählte Verbindung bleibt gewählt.** Fiel eine andere Verbindung weg
+  oder kam eine dazu, zeigten die Details plötzlich die Werte einer fremden Verbindung.
+- **Topologie-Karte: Verlauf bei mehreren Einträgen.** Mit gesetzter `entry_id` fragte die Karte
+  den Verlauf beim ersten Eintrag ab und blieb deshalb leer.
+- **Topologie-Karte: durchsichtige Grundrisse werden nicht mehr schwarz.** Sie bekommen einen
+  weißen Hintergrund. Bereits gespeicherte Bilder bitte neu hochladen.
+- **Topologie-Karte: Sonderzeichen in Adapternamen.** Namen mit `<` oder `&` erscheinen in der
+  Zeile „Schwächste/Instabilste“ richtig und können kein HTML mehr einschleusen.
+- **Topologie-Karte: ausgeblendete Karten fragen nicht mehr ab.** Bisher lief die Abfrage im
+  Hintergrund weiter.
 - **ESPHome-Sonde meldet dasselbe wie die Integration.** Die Sonde nannte zu Adaptern
   weniger Merkmale als die Suche in Home Assistant. Beide liefern jetzt dieselben Angaben.
 - **Kaputte Antworten eines Adapters stören nicht mehr.** Eine Parameterantwort mit falscher
