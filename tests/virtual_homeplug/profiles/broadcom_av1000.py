@@ -100,9 +100,18 @@ class BroadcomAv1000(AdapterProfile):
             return [build_mx_frame(dst, self.mac_bytes, MX_NW_STATS_CNF, payload=rates)]
 
         if mmtype == MX_NW_INFO_REQ:
-            # One 17-byte network record; CCo MAC is at record offset 10.
-            network = b"PLCNET1" + bytes((1, 1, 0)) + self.mac_bytes + b"\x00"
-            payload = b"\x01" + network + b"\x00"
+            # One 19-byte network record (see parse_mx_nw_info_cnf):
+            # NID(7)+SNID(1)+TEI(1)+Role(1)+CCo_MAC(6)+NetworkKind(1)+
+            # NumCoordinatingNetworks(1)+Status(1), then the 6-byte backup
+            # CCo MAC (the peer) per network. This adapter is the CCo of
+            # its joined network (Status 0) and reports the peer as backup.
+            network = (
+                b"PLCNET1"
+                + bytes((1, 1, 0))           # SNID, TEI, Role
+                + self.mac_bytes             # CCo MAC
+                + bytes((0, 0, 0))           # kind, coordinating count, status
+            )
+            payload = b"\x01" + network + self.peer_bytes
             return [build_mx_frame(dst, self.mac_bytes, MX_NW_INFO_CNF, payload=payload)]
 
         if mmtype == MX_GET_PARAM_REQ:

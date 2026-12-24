@@ -206,6 +206,9 @@ class DiagnosticsMixin:
                         lines.append(
                             f"    > Net: CCo={nw['cco_mac']} "
                             f"Role={nw['role']}")
+                        if "backup_cco_mac" in nw:
+                            lines.append(
+                                f"    > Backup CCo: {nw['backup_cco_mac']}")
                     for sta in info.get("stations", []):
                         lines.append(
                             f"    > Sta: {sta['mac']} "

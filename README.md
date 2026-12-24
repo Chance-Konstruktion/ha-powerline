@@ -129,6 +129,7 @@ Settings → Devices & Services → Add Integration → "Powerline"
 | Adapter / Chipset | Status & rates | LED | Power Save · QoS |
 |---|:---:|:---:|:---:|
 | TP-Link **AV1000** / TL-PA7017 — Broadcom BCM60355 | ✅ **verified** | ✅ **verified** | ✅ **verified** |
+| TP-Link **TL-PA7017P** · **TL-PA7019P** *(reported)* | ✅ *(user-confirmed: TX/RX, Ver. 1.0)* | ✅ *(user-confirmed)* | ✅ *(user-confirmed)* |
 | Other **Broadcom** (MEDIAXTREAM) adapters | ⚠️ *(not hardware-verified)* | ⚠️ *(expected)* | ⚠️ *(expected)* |
 | Qualcomm **QCA7420** (AV500-class) | ✅ **verified** | ✅ **verified** *(via PIB)* | ✅ **verified** *(via PIB)* |
 | Netgear **Powerline AV500** / XAV5602 — Qualcomm QCA7420 | ✅ **verified** | ✅ **verified** | ✅ **verified** *(via PIB)* |
@@ -155,6 +156,11 @@ Settings → Devices & Services → Add Integration → "Powerline"
 > TX/RX rates and LED on/off confirmed by the reporter. No further status
 > dropouts were reported after fix `261007`. Power saving and QoS remain
 > unverified. See [GitHub #109](https://github.com/Chance-Konstruktion/ha-powerline/issues/109).
+
+> 🟨 **TP-Link TL-PA7017P and TL-PA7019P (user-reported):** TX/RX rates, LED
+> on/off, power saving and QoS tested by the reporter on hardware Ver. 1.0.
+> The chipset is not confirmed. TP-Link has sold different chipsets under the
+> same model name, so results can differ between revisions. See [GitHub #129](https://github.com/Chance-Konstruktion/ha-powerline/issues/129).
 
 > **FRITZ!Powerline 1220E** — Two units running firmware `3.1.0.0-39` (as
 > reported by the AVM app) showed online status, TX/RX rates and individual
@@ -214,7 +220,7 @@ Settings → Devices & Services → Add Integration → "Powerline"
 > *Parameter Information Block*. We change them exactly the way the vendor app
 > does — a **read-modify-write of the adapter's own PIB** carrying the universal
 > open checksum — verified byte-identical to tpPLC on two adapters, so it applies
-> safely (a rejected write is detected and reverted, never half-applied). Details
+> safely (a rejected write is detected and never stored). Details
 > in [`PROTOCOL.md` §9](PROTOCOL.md#9--qualcomm-qca--av500--implemented--verified).
 
 > 🔀 **Got G.hn adapters instead of HomePlug?** G.hn (e.g. devolo Magic, Zyxel

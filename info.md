@@ -90,6 +90,7 @@ Settings → Devices & Services → Add Integration → "Powerline"
 | Adapter / Chipset | Status & rates | LED | Power Save · QoS |
 |---|:---:|:---:|:---:|
 | TP-Link **AV1000** / TL-PA7017 — Broadcom BCM60355 | ✅ **verified** | ✅ **verified** | ✅ **verified** |
+| TP-Link **TL-PA7017P** · **TL-PA7019P** *(reported)* | ✅ *(user-confirmed: TX/RX, Ver. 1.0)* | ✅ *(user-confirmed)* | ✅ *(user-confirmed)* |
 | Other **Broadcom** (MEDIAXTREAM) adapters | ✅ | ✅ *(expected)* | ✅ *(expected)* |
 | Qualcomm **QCA7420** (AV500-class) | ✅ **verified** | ✅ **verified** *(via PIB)* | ✅ **verified** *(via PIB)* |
 | **FRITZ!Powerline** (AVM QCA7420, e.g. 510E) | ✅ | ✅ *(see note)* | — *(not on device)* |

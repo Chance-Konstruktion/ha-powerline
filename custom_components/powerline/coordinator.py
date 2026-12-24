@@ -66,6 +66,12 @@ POLL_FAILS_BEFORE_UPDATEFAILED = 2
 HISTORY_SAVE_INTERVAL = 300
 
 
+def _write_rejected(hp: Any, mac: str) -> bool:
+    """True if the adapter refused the last write (the remote probe never writes)."""
+    check = getattr(hp, "write_rejected", None)
+    return callable(check) and check(mac) is True
+
+
 def _default_led_state(mac: str) -> bool | None:
     """An unverified 1220E layout must leave the LED state unknown."""
     return None if uses_1220e_checks(mac) else True
@@ -878,8 +884,10 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         chipset path. A QCA (AV500) adapter can *apply* the write but drop the
         close confirmation, so ``async_set_led`` may report False even though the
         LED physically changed (Broadcom/AV1000 acks reliably, hence it was fine).
-        Keep the legacy optimistic state for these devices. A 1220E check
-        can refuse the write entirely, so never assume that it succeeded.
+        Keep the legacy optimistic state for these devices. An adapter that
+        explicitly refused the write keeps its old state, like the single LED
+        switch. A 1220E check can refuse the write entirely, so never assume
+        that it succeeded.
         """
         macs = [
             mac
@@ -895,7 +903,8 @@ class TpLinkPowerlineCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for mac in macs:
             if await self.async_set_led(mac, on):
                 confirmed += 1
-            elif uses_1220e_checks(mac):
+            elif (uses_1220e_checks(mac)
+                  or _write_rejected(getattr(self, "hp", None), mac)):
                 failed_check = True
                 continue
             # async_set_led already set led_states on a confirmed write; mirror

@@ -74,6 +74,13 @@ def nw_block(cco):
     return bytes.fromhex("83789fb4d88b0f") + b"\x0f\x02\x04" + mac(cco) + b"\x00"
 
 
+def nw_record(nid, cco, status):
+    """One 19-byte record of the documented Network Info layout."""
+    joined = status == 0
+    return (bytes.fromhex(nid) + (b"\x07\x0e\x04" if joined else b"\x00\x00\x00")
+            + mac(cco) + bytes((0, 0, status)))
+
+
 def captured_nw_info():
     """The three real VS_NW_INFO.CNF payloads of tests/test_homeplug_parsing.py (AV1300, #108)."""
     import ast
@@ -153,8 +160,54 @@ def passive_6046():
     s.reply(BA, 0x8912, mx_body(0x6046, bytes.fromhex("01000000") + struct.pack("<HH", 200, 150) + b"\x00" * 8), delay=2100)
     s.reply(BB, 0x8912, mx_body(0x6046, bytes.fromhex("01000000") + struct.pack("<HH", 0, 0)), delay=2200)
     s.reply(STRANGER, 0x8912, mx_body(0x6046, bytes.fromhex("0100") ), delay=2300)  # too short -> ignored
+    # _send_recv always burns its full window, so the passive window
+    # opens only after Step 1 (2s), Step 2 (2s), QCA (2x1.5s) and
+    # NW_STATS (2x2s), i.e. at t=12.0s. The broadcasts that actually
+    # get seen arrive at 12.1-12.3s, not at 2.1-2.3s (delays are
+    # measured from the Step 2 send at t=3.0s).
+    s.reply(BB, 0x8912, mx_body(0x6046, bytes.fromhex("01000000") + struct.pack("<HH", 0, 0)), delay=9100)
+    s.reply(BA, 0x8912, mx_body(0x6046, bytes.fromhex("01000000") + struct.pack("<HH", 200, 150) + b"\x00" * 8), delay=9200)
+    s.reply(STRANGER, 0x8912, mx_body(0x6046, bytes.fromhex("0100") ), delay=9300)  # too short -> ignored
     s.on(0x8912, 0xA05C, "any", at=(23, "2500"))
     s.reply(BA, 0x8912, mx_body(0xA05D, param(1, 6, b"fw 1.2")))
+    s.raw("call discover 2")
+    s.save()
+
+
+def passive_6046_keeps_queried():
+    s = Scenario("passive_6046_keeps_queried",
+                 "NW_STATS answers for BB while a 0x6046 broadcast carries different rates")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(BA, 0x88E1, discover_cnf((BB, True)))
+    s.on(0x8912, 0xA070, "bcast")
+    s.reply(BA, 0x8912, mx_discover_cnf(1, "HFID-A"))
+    # Broadcasts attached to this rule (sent at t=3.0s): the passive
+    # window opens at t=12.0s (_send_recv always burns its full window:
+    # Step 1+Step 2: 4s, QCA: 2x1.5s, NW_STATS to BA silent and BB
+    # answered: 2x2s), so they land at 12.1s/12.2s. BB's broadcast
+    # carries different rates than its NW_STATS answer; BA's fills the
+    # still-missing rate.
+    s.reply(BB, 0x8912, mx_body(0x6046, bytes.fromhex("01000000") + struct.pack("<HH", 499, 444) + b"\x00" * 8), delay=9100)
+    s.reply(BA, 0x8912, mx_body(0x6046, bytes.fromhex("01000000") + struct.pack("<HH", 250, 225) + b"\x00" * 8), delay=9200)
+    # BB answers NW_STATS but lists QA (not in the discover list), so BA
+    # still has no rate when the passive window opens and listening runs.
+    s.on(0x8912, 0xA02C, BB)
+    s.reply(BB, 0x8912, mx_body(0xA02D, stats((BB, 0x683C, 0x682C), (QA, 0x4223, 0x4221))))
+    s.on(0x8912, 0xA05C, "any", at=(23, "0100"))
+    s.reply(BB, 0x8912, mx_body(0xA05D, param(1, 64, b"TL-PA7017 KIT\x00" * 1 + b"\x00" * 50)))
+    s.on(0x8912, 0xA05C, "any", at=(23, "2500"))
+    s.reply(BA, 0x8912, mx_body(0xA05D, param(1, 6, b"fw 1.2")))
+    s.raw("call discover 2")
+    s.save()
+
+
+def qca_and_silent():
+    s = Scenario("qca_and_silent", "a Qualcomm adapter with rates next to one that never answers: no 0x6046, so nothing is Broadcom")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(QA, 0x88E1, discover_cnf((QC, True)))
+    s.on(0x88E1, 0xA038, QA)
+    s.reply(QA, 0x88E1,
+            "0139a0000000b052000052000001788862a27e690a00000f0a0000000000" + mac(QA).hex() + "12" + "00" * 44 + struct.pack("<II", 124, 140).hex())
     s.raw("call discover 2")
     s.save()
 
@@ -263,6 +316,22 @@ def fallback_nwinfo():
     s.save()
 
 
+def broadcom_neighbour():
+    s = Scenario("broadcom_neighbour", "NW_INFO lists the own and a neighbour's network: the own CCo counts")
+    a, b = "02:50:4C:00:00:01", "02:50:4C:00:00:02"
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(a, 0x88E1, discover_cnf((b, True)))
+    s.on(0x8912, 0xA02C, a)
+    s.reply(a, 0x8912, mx_body(0xA02D, stats((b, 0x4223, 0x4221))))
+    own, other = nw_record("a1b2c3d4e5f603", b, 0), nw_record("11223344556677", STRANGER, 1)
+    s.on(0x8912, 0xA028, a, at=(23, "0001"))
+    s.reply(a, 0x8912, mx_body(0xA029, b"\x02" + own + other + mac(a) + bytes(6)))
+    s.on(0x8912, 0xA028, b, at=(23, "0001"))
+    s.reply(b, 0x8912, mx_body(0xA029, (b"\x01" + own + mac(a)).ljust(37, b"\x00")))
+    s.raw("call discover 2")
+    s.save()
+
+
 def fallback_qca_stats():
     s = Scenario("fallback_qca_stats", "last resort: Qualcomm VS_NW_STATS (0xA048) broadcast")
     s.on(0x88E1, 0x0014, "bcast")
@@ -282,6 +351,14 @@ def empty():
     s.save()
 
 
+def short_station_list():
+    s = Scenario("short_station_list", "Station count 2, but only padding where the second one should be")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(BA, 0x88E1, discover_cnf((BB, True), ("00:00:00:00:00:00", False)))
+    s.raw("call discover 2")
+    s.save()
+
+
 def odd_strings():
     s = Scenario("odd_strings", "HFID/firmware strings with NULs, whitespace, controls and non-ASCII bytes")
     s.on(0x88E1, 0x0014, "bcast")
@@ -298,7 +375,9 @@ def odd_strings():
 
 
 if __name__ == "__main__":
-    for fn in (broadcom_two, passive_6046, qca_pure, qca_av1300_variants, mixed, fallback_linkstats,
-               fallback_nwinfo, fallback_qca_stats, empty, odd_strings):
+    for fn in (broadcom_two, passive_6046, passive_6046_keeps_queried, qca_and_silent, qca_pure,
+               qca_av1300_variants, mixed, fallback_linkstats,
+               fallback_nwinfo, broadcom_neighbour, fallback_qca_stats, empty,
+               short_station_list, odd_strings):
         fn()
     print("written to", OUT)

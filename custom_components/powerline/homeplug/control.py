@@ -7,6 +7,7 @@ from .const import (
     INT_LED_BEHAVIOR,
     MX_APPLY_CNF,
     MX_APPLY_REQ,
+    MX_ERROR_CNF,
     PARAM_LED_AUX,
     PARAM_LED_OPTIONS,
     PARAM_POWER_STANDBY,
@@ -24,6 +25,7 @@ from .const import (
     VS_SET_LED_BEHAVIOR,
     VS_SET_LED_BEHAVIOR_CNF,
     _LOGGER,
+    _MX_ACTION_DONE,
     _MX_ACTION_OK,
     _MX_APPLY_OK,
     _locked,
@@ -48,6 +50,17 @@ _BROADCOM_LED_RETRY_DELAYS = (0.5, 1.5, 3.5)
 
 class ControlMixin:
     """LED, QoS and power-saving actuation."""
+
+    def _mx_rejected(self, mac: str, what: str,
+                     responses: list[tuple[int, str, bytes]]) -> bool:
+        """True if the adapter answered a Set Parameter with an error (0xA069)."""
+        seen = {m for m, _, _ in responses}
+        if MX_ERROR_CNF not in seen or seen & _MX_ACTION_OK:
+            return False
+        _LOGGER.warning("%s: rejected by %s", what, mac)
+        self._write_rejected.add(mac.upper())
+        self._mark_chipset(mac, "broadcom")  # only MEDIAXTREAM adapters answer
+        return True
 
     # ── LED Control ──────────────────────────────────────
 
@@ -85,7 +98,7 @@ class ControlMixin:
         value = 0x00 if on else 0x01
         buf = bytearray(pib)
         for o in QCA_LED_OFFSETS:
-            buf[o] = value
+            qca_pib_set_byte(buf, o, value)
         if not self._qca_write_pib(mac, bytes(buf)):
             return False
 
@@ -119,6 +132,8 @@ class ControlMixin:
                 ok = data[ETH_HDR + 6] == 0x00
                 _LOGGER.info("INT LED %s on %s: %s", "ON" if on else "OFF",
                              mac, "ok" if ok else f"status 0x{data[ETH_HDR + 6]:02x}")
+                if not ok:
+                    self._write_rejected.add(mac.upper())
                 return ok
         return False
 
@@ -132,7 +147,7 @@ class ControlMixin:
                                 self._LED_AUX_VALUE[on], octets_per_element=2,
                                 seq=self._next_seq())
         resp1 = self._send_recv(self._sock_mx, f1, 2.0, expected_src=mac,
-                                stop_on=_MX_ACTION_OK)
+                                stop_on=_MX_ACTION_DONE)
         # No reply at all to the first write means this adapter does not speak
         # MEDIAXTREAM (e.g. a Qualcomm AV500). Bail out now instead of running
         # the remaining writes + Apply into their full timeouts.
@@ -146,7 +161,7 @@ class ControlMixin:
                                 self._LED_OPTS_VALUE[on], octets_per_element=4,
                                 seq=self._next_seq())
         resp2 = self._send_recv(self._sock_mx, f2, 2.0, expected_src=mac,
-                                stop_on=_MX_ACTION_OK)
+                                stop_on=_MX_ACTION_DONE)
         opts_ok = any(m in _MX_ACTION_OK for m, _, _ in resp2)
 
         # 3) Apply / commit (0xA020) -> 0xA021.
@@ -155,6 +170,9 @@ class ControlMixin:
                                 stop_on=_MX_APPLY_OK)
         apply_ok = any(m == MX_APPLY_CNF for m, _, _ in resp3)
 
+        # Apply is confirmed even if there was nothing to apply.
+        if self._mx_rejected(mac, f"LED {state}", resp2):
+            return False
         if opts_ok or apply_ok:
             _LOGGER.info("LED %s for %s (opts_cnf=%s apply_cnf=%s)",
                          state, mac, opts_ok, apply_ok)
@@ -188,7 +206,7 @@ class ControlMixin:
                                 struct.pack("<H", value), octets_per_element=2,
                                 seq=self._next_seq())
         resp1 = self._send_recv(self._sock_mx, f1, 2.0, expected_src=mac,
-                                stop_on=_MX_ACTION_OK)
+                                stop_on=_MX_ACTION_DONE)
         set_ok = any(m in _MX_ACTION_OK for m, _, _ in resp1)
         # No reply -> not a MEDIAXTREAM (Broadcom) adapter; don't run the rest.
         if not resp1:
@@ -201,13 +219,15 @@ class ControlMixin:
                                       b"\x00", octets_per_element=1,
                                       seq=self._next_seq())
             self._send_recv(self._sock_mx, faux, 2.0, expected_src=mac,
-                            stop_on=_MX_ACTION_OK)
+                            stop_on=_MX_ACTION_DONE)
 
         f2 = build_mx_frame(dst, self._src_mac, MX_APPLY_REQ, seq=self._next_seq())
         resp2 = self._send_recv(self._sock_mx, f2, 2.0, expected_src=mac,
                                 stop_on=_MX_APPLY_OK)
         apply_ok = any(m == MX_APPLY_CNF for m, _, _ in resp2)
 
+        if self._mx_rejected(mac, f"Power saving {'ON' if on else 'OFF'}", resp1):
+            return False
         if set_ok or apply_ok:
             _LOGGER.info("Power saving %s for %s (standby=%ds set_cnf=%s apply_cnf=%s)",
                          "ON" if on else "OFF", mac, timeout, set_ok, apply_ok)
@@ -219,6 +239,7 @@ class ControlMixin:
     @_locked
     def set_led(self, mac: str, on: bool, timeout: float = 2.0) -> bool:
         """Set LED on a specific adapter (by MAC)."""
+        self._write_rejected.discard(mac.upper())
         try:
             try:
                 self._open_hpav()
@@ -262,6 +283,8 @@ class ControlMixin:
                         self._mark_chipset(mac, "broadcom")
                         self._led_last_success[mac_key] = time.monotonic()
                         return True
+                    if mac_key in self._write_rejected:
+                        return False  # repeating a refused write is pointless
 
                 if recent_broadcom_success:
                     _LOGGER.warning(
@@ -344,6 +367,7 @@ class ControlMixin:
     @_locked
     def set_power_saving(self, mac: str, on: bool) -> bool:
         """Set power saving mode on a specific adapter (by MAC)."""
+        self._write_rejected.discard(mac.upper())
         try:
             try:
                 self._open_hpav()
@@ -362,6 +386,8 @@ class ControlMixin:
                 if self._set_power_saving_broadcom(mac, on):
                     self._mark_chipset(mac, "broadcom")
                     return True
+                if mac.upper() in self._write_rejected:
+                    return False
                 # An "unknown" adapter might be QCA (no MEDIAXTREAM reply).
                 return self._set_power_saving_qualcomm(mac, on)
 
@@ -411,11 +437,13 @@ class ControlMixin:
         frame = build_mx_set_param(dst, self._src_mac, PARAM_QOS_PRIORITY_MAP,
                                    bytes(buf), octets_per_element=1,
                                    seq=self._next_seq())
-        for mmtype, src, data in self._send_recv(
-                self._sock_mx, frame, 2.5, expected_src=mac, stop_on=_MX_ACTION_OK):
-            if mmtype in _MX_ACTION_OK:
-                _LOGGER.info("QoS priority set to '%s' for %s", priority, mac)
-                return True
+        resp = self._send_recv(self._sock_mx, frame, 2.5, expected_src=mac,
+                               stop_on=_MX_ACTION_DONE)
+        if any(m in _MX_ACTION_OK for m, _, _ in resp):
+            _LOGGER.info("QoS priority set to '%s' for %s", priority, mac)
+            return True
+        if self._mx_rejected(mac, f"QoS '{priority}'", resp):
+            return False
 
         _LOGGER.warning("QoS: no confirmation from %s for priority '%s'", mac, priority)
         return False
@@ -513,6 +541,7 @@ class ControlMixin:
     @_locked
     def set_qos_priority(self, mac: str, priority: str) -> bool:
         """Set QoS priority on a specific adapter (by MAC)."""
+        self._write_rejected.discard(mac.upper())
         try:
             try:
                 self._open_hpav()
@@ -531,6 +560,8 @@ class ControlMixin:
                 if self._set_qos_broadcom(mac, priority):
                     self._mark_chipset(mac, "broadcom")
                     return True
+                if mac.upper() in self._write_rejected:
+                    return False
                 # An "unknown" adapter might be QCA (no MEDIAXTREAM reply).
                 return self._set_qos_qualcomm(mac, priority)
 

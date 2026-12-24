@@ -4,14 +4,45 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 
 ## [Unreleased]
 
+### Changed
+- **Schnellere Abfrage bei Broadcom- und QCA-Adaptern.** Jede Abfrage lauschte zuerst
+  zwei Sekunden auf Ratenmeldungen, auch wenn die Adapter danach direkt antworteten.
+  Jetzt wird nur noch gelauscht, solange einem Adapter die Rate fehlt. Sendet ein
+  Broadcom-Adapter neben QCA-Adaptern, behalten beide ihre Rate. Gilt ebenso für
+  die ESPHome-Sonde.
+
 ### Fixed
+- **ESPHome-Sonde meldet dasselbe wie die Integration.** Die Sonde nannte zu Adaptern
+  weniger Merkmale als die Suche in Home Assistant. Beide liefern jetzt dieselben Angaben.
+- **Kaputte Antworten eines Adapters stören nicht mehr.** Eine Parameterantwort mit falscher
+  Länge liefert keinen erfundenen Wert, und eine unlesbare Antwort der Adapter-Webseite
+  endet mit einer verständlichen Fehlermeldung statt mit einem Absturz.
+- **Abgelehnte Einstellungen gelten nicht mehr als gesetzt (QCA7420).** Lehnt ein
+  Adapter eine Änderung ab, liefert er die neuen Werte trotzdem bis zum Neustart,
+  gespeichert hat er sie nicht. Ein zweiter QoS-Versuch meldete deshalb Erfolg, ohne
+  etwas zu schreiben, und die nächste LED- oder Energiesparänderung hätte die
+  abgelehnte Einstellung mitgespeichert. Jetzt zählt der gespeicherte Stand.
+- **Richtiger Koordinator trotz Nachbarnetz (Broadcom).** Sah ein Adapter ein zweites
+  Netz, nannte die Topologie einen unsinnigen Koordinator, weil die Netzeinträge zwei
+  Byte zu kurz gelesen wurden. Jetzt zählt nur das Netz, in dem der Adapter Mitglied
+  ist, und der Diagnosetext führt den Ersatz-Koordinator nicht mehr als Station. Im
+  Diagnose-Export werden auch Netzkennung und Adressen eines Nachbarnetzes vollständig
+  maskiert. Gilt ebenso für die ESPHome-Sonde.
+- **Abgelehnte Einstellungen gelten nicht mehr als gesetzt (Broadcom).** Lehnt ein
+  Adapter das Schalten von LED, Energiesparen oder QoS mit einer Fehlerantwort
+  (0xA069) ab, meldete Home Assistant trotzdem Erfolg. Jetzt bleibt der bisherige
+  Zustand stehen, und das Protokoll nennt die Ablehnung.
+- **„Alle LEDs an/aus“ zeigt nach einer Ablehnung den echten Zustand.** Lehnt ein
+  Adapter das Schalten ausdrücklich ab, behält sein LED-Schalter den bisherigen
+  Zustand, wie beim einzelnen Schalten. Bleibt nur die Bestätigung aus, gilt weiter
+  der gewünschte Zustand, weil QCA-Adapter dann oft trotzdem geschaltet haben.
 - Modell und Firmware bleiben sichtbar, auch wenn ein Adapter einmal nicht antwortet.
   Eine neue Firmware wird innerhalb einer Stunde erkannt.
-- Bei mehreren Adaptern in einer Broadcom-Antwort fehlen keine Stationen mehr, und
-  abgeschnittene Antworten erzeugen keine Geister-Adapter.
+- Abgeschnittene Antworten erzeugen keine Geister-Adapter mehr. Gilt ebenso für die
+  ESPHome-Sonde.
 - Ein AV1300-Adapter, der beim ersten Kontakt nicht antwortet, wird später noch erkannt.
 - Ein ausgefallener Hauptadapter erscheint auf dem Grundriss als offline.
-- Unklare LED-Werte und kaputte Antworten werden verworfen statt geraten.
+- Unklare LED-Werte werden verworfen statt geraten.
 - Netzwerk-Sockets werden auch nach einer abgebrochenen Suche geschlossen.
 - Eine falsche Adresse der Remote-Probe führt im Einrichtungsdialog zu einer Meldung statt
   zu einem Absturz.

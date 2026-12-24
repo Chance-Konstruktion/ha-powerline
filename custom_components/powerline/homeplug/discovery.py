@@ -2,13 +2,12 @@
 import struct
 import time
 
-from .avm_info import identify, uses_1220e_checks
+from .avm_info import identify, query as query_qca_info, uses_1220e_checks
 from .const import (
     BROADCAST_MAC,
     CC_DISCOVER_LIST_CNF,
     CC_DISCOVER_LIST_REQ,
     ETH_HDR,
-    HPAV_MME_HDR,
     MX_DISCOVER_CNF,
     MX_DISCOVER_REQ,
     MX_GET_PARAM_CNF,
@@ -29,7 +28,6 @@ from .const import (
     VS_NW_INFO_REQ,
     VS_NW_STATS_CNF,
     VS_NW_STATS_REQ,
-    VS_SW_VER_CNF,
     VS_SW_VER_REQ,
     _LOGGER,
     _locked,
@@ -294,30 +292,6 @@ class DiscoveryMixin:
         # peers on the powerline (e.g. passive 0x6046 status indications,
         # or NW_STATS if it has ever linked). So we always attempt.
 
-        # ── P: Passive 0x6046 listening (Broadcom) ──
-        # Some adapters broadcast rates every 2-5s. Keep this short: the active
-        # NW_STATS query below is the reliable path and listening 6s on every
-        # poll just lengthens the time the shared lock is held.
-        _LOGGER.debug("Trying passive 0x6046 listening (2s)...")
-        for mmtype, src, data in self._listen(self._sock_mx, 2.0):
-            if mmtype == MX_STATUS_IND:
-                info = parse_mx_status_ind(data)
-                if not info:
-                    continue
-                m = info["mac"]
-                devices.setdefault(m, self._new_dev(m))
-                self._mark_chipset(m, "broadcom")  # 0x6046 is Broadcom-only
-                if info["tx_rate"] > 0 or info["rx_rate"] > 0:
-                    devices[m]["tx_rate"] = info["tx_rate"]
-                    devices[m]["rx_rate"] = info["rx_rate"]
-                    found = True
-                    _LOGGER.info("0x6046 passive: %s TX=%d RX=%d",
-                                 m, info["tx_rate"], info["rx_rate"])
-
-        if found:
-            self._chipset = "broadcom"
-            return True
-
         # ── Q: Qualcomm VS_NW_INFO (0xA038) — the correct QCA rate/topology MME.
         # The QCA7420 answers this (confirmed via Diagnose); the old 0xA048 does
         # not. If an adapter replies, this is a Qualcomm network: read the PHY
@@ -432,6 +406,38 @@ class DiscoveryMixin:
                             found = True
                             _LOGGER.info("NW_STATS unicast: "
                                          "%s TX=%d RX=%d", m, tx, rx)
+
+        # ── P: Passive 0x6046 listening (Broadcom) ──
+        # Some adapters broadcast rates every 2-5s and answer no query at all.
+        # Listen only while a non-QCA adapter still has no rate, so a network
+        # that answers does not pay the 2s window on every poll. This
+        # comes before the slow fallbacks and ignores the budget on purpose:
+        # on a silent network those fallbacks use up all of it, and an adapter
+        # that only broadcasts would lose its rate.
+        missing = [m for m, d in devices.items()
+                   if self._mac_chipset(m) != "qualcomm"
+                   and not (d.get("tx_rate") or d.get("rx_rate"))]
+        if missing or not found:
+            _LOGGER.debug("Trying passive 0x6046 listening (2s)...")
+            for mmtype, src, data in self._listen(self._sock_mx, 2.0):
+                if mmtype == MX_STATUS_IND:
+                    info = parse_mx_status_ind(data)
+                    if not info:
+                        continue
+                    m = info["mac"]
+                    devices.setdefault(m, self._new_dev(m))
+                    self._mark_chipset(m, "broadcom")  # 0x6046 is Broadcom-only
+                    if devices[m].get("tx_rate") or devices[m].get("rx_rate"):
+                        continue  # the live query is the better source
+                    if info["tx_rate"] > 0 or info["rx_rate"] > 0:
+                        devices[m]["tx_rate"] = info["tx_rate"]
+                        devices[m]["rx_rate"] = info["rx_rate"]
+                        found = True
+                        self._chipset = "broadcom"
+                        _LOGGER.info("0x6046 passive: %s TX=%d RX=%d",
+                                     m, info["tx_rate"], info["rx_rate"])
+            if found:
+                return True
 
         if not found and not self._budget_left(deadline):
             # Budget spent: nothing has answered the whole time — the
@@ -681,6 +687,8 @@ class DiscoveryMixin:
                     continue
                 info = parse_mx_nw_info_cnf(data)
                 for nw in info.get("networks", []):
+                    if nw.get("status"):
+                        continue  # not joined: a neighbour's network in range
                     cco = (nw.get("cco_mac") or "").upper()
                     if cco and cco != "00:00:00:00:00:00":
                         self._cco_by_mac[src.upper()] = cco
@@ -780,18 +788,18 @@ class DiscoveryMixin:
                                 devices[mac]["firmware_ver"] = ver
 
             if cs in ("qualcomm", "unknown"):
-                # QCA VS_SW_VER
+                # QCA VS_SW_VER: try the usual MMV 1 first. Only if the adapter
+                # is completely silent do we retry MMV 0 (unfragmented); a
+                # confirmation on MMV 1, even one with an unusable version body,
+                # must not trigger an extra request.
                 if not devices[mac].get("firmware_ver"):
-                    frame = build_qca_frame(dst, self._src_mac, VS_SW_VER_REQ)
-                    for mmtype, src, data in self._send_recv(
-                            self._sock_hpav, frame, 1.5):
-                        if mmtype == VS_SW_VER_CNF:
-                            off = ETH_HDR + HPAV_MME_HDR + 3
-                            if len(data) > off + 3 and data[off] == 0:
-                                ver_len = data[off + 2]
-                                ver = data[off+3:off+3+ver_len].decode(
-                                    "ascii", errors="ignore").rstrip("\x00")
-                                devices[mac]["firmware_ver"] = ver
-                                # Let FritzMixin recognise AVM "Custom" firmware
-                                # (e.g. "...-CS") on AVM OUIs we don't list.
-                                self.note_firmware(mac, ver)
+                    status, ver = query_qca_info(
+                        self, mac, VS_SW_VER_REQ, 1, deadline)
+                    if status == "silent":
+                        status, ver = query_qca_info(
+                            self, mac, VS_SW_VER_REQ, 0, deadline)
+                    if ver:
+                        devices[mac]["firmware_ver"] = ver
+                        # Let FritzMixin recognise AVM "Custom" firmware
+                        # (e.g. "...-CS") on AVM OUIs we don't list.
+                        self.note_firmware(mac, ver)

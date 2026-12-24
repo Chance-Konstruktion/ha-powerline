@@ -22,7 +22,7 @@ def parse_discover_cnf(data: bytes) -> list[dict]:
             break
         raw_mac = data[off:off+6]
         if not any(raw_mac):
-            break
+            break  # padding of a reply cut short, not a station
         mac = mac_to_str(raw_mac)
         tei = data[off+6]
         same_nw = data[off+7] == 1
@@ -52,11 +52,35 @@ def parse_mx_discover_cnf(data: bytes) -> dict | None:
         "hfid": hfid,
     }
 
+def mx_nw_record_size(payload: bytes) -> int:
+    """Length of one network record in a Network Info.CNF payload (19 or 17).
+
+    The documented layout has 19-byte records, then one 6-byte backup CCo MAC
+    per network, then only zero padding. Anything that does not fit it is read
+    with the older 17-byte records followed by a station list.
+    """
+    num_nw = payload[0] if payload else 0
+    end = 1 + 19 * num_nw
+    if (num_nw and len(payload) >= end
+            and not any(payload[end + 6 * num_nw:])
+            # network kind (0-1) and station status (0-2) of every record
+            and all(payload[p + 16] <= 1 and payload[p + 18] <= 2
+                    for p in range(1, end, 19))):
+        return 19
+    return 17
+
 def parse_mx_nw_info_cnf(data: bytes) -> dict:
     """Parse MEDIAXTREAM Network Info.CNF (0xa029) from 0x8912.
 
-    Based on pla-util wiki get-network-info:
-      NumNetworks(1) + [NID(7)+SNID(1)+TEI(1)+Role(1)+CCo_MAC(6)+...] +
+    Documented layout (pla-util wiki get-network-info, mediaxtream-dissector):
+      NumNetworks(1) + [NID(7)+SNID(1)+TEI(1)+Role(1)+CCo_MAC(6)+
+      NetworkKind(1)+NumCoordinatingNetworks(1)+Status(1)] +
+      [Backup_CCo_MAC(6)] per network
+    There is no station list in it. Status 0 marks the network the adapter has
+    joined, the others are only within range.
+
+    Other layout, see mx_nw_record_size():
+      NumNetworks(1) + [NID(7)+SNID(1)+TEI(1)+Role(1)+CCo_MAC(6)+...(1)] +
       NumStations(1) + [STA_MAC(6)+TEI(1)+Bridge_MAC(6)+TX(2LE)+RX(2LE)]
     """
     result = {"networks": [], "stations": []}
@@ -69,23 +93,29 @@ def parse_mx_nw_info_cnf(data: bytes) -> dict:
         return result
 
     num_nw = payload[0]; p = 1
-    for _ in range(num_nw):
-        if p + 17 > len(payload):
+    record_size = mx_nw_record_size(payload)
+    for i in range(num_nw):
+        if p + record_size > len(payload):
             break
         nid = payload[p:p+7].hex()
         snid = payload[p+7]
         tei = payload[p+8]
         role = payload[p+9]
         cco_mac = mac_to_str(payload[p+10:p+16])
-        # Byte 16 may be security level or backup CCo flag
-        p += 17
-        result["networks"].append({
+        network = {
             "nid": nid, "snid": snid, "tei": tei,
             "role": role, "cco_mac": cco_mac
-        })
+        }
+        if record_size == 19:
+            network["status"] = payload[p+18]
+            backup = payload[1 + 19 * num_nw + 6 * i:][:6]
+            if len(backup) == 6 and any(backup):
+                network["backup_cco_mac"] = mac_to_str(backup)
+        p += record_size
+        result["networks"].append(network)
         _LOGGER.debug("  Net: NID=%s CCo=%s Role=%d", nid, cco_mac, role)
 
-    if p >= len(payload):
+    if record_size == 19 or p >= len(payload):
         return result
 
     # Normally a station count byte follows network blocks.
@@ -99,35 +129,28 @@ def parse_mx_nw_info_cnf(data: bytes) -> dict:
         if num_sta == 0 and remaining >= 6 and payload[p:p+6] != b"\x00" * 6:
             parse_implicit = True
         elif num_sta > 0 and expected_min <= len(payload):
-            remaining_sta = len(payload) - (p + 1)
-            if remaining_sta >= num_sta * 17:
-                stride = 17
-            elif remaining_sta >= num_sta * 15:
-                stride = 15
-            else:
-                stride = 13
             p += 1
-            _LOGGER.debug("  Stations: %d (stride %d)", num_sta, stride)
+            _LOGGER.debug("  Stations: %d", num_sta)
             for i in range(num_sta):
-                if p + stride > len(payload):
+                if p + 13 > len(payload):
                     break
-                raw_mac = payload[p:p+6]
-                if not any(raw_mac):
-                    break
-                sta_mac = mac_to_str(raw_mac)
+                sta_mac = mac_to_str(payload[p:p+6])
                 sta_tei = payload[p+6]
                 bridge_mac = mac_to_str(payload[p+7:p+13])
                 tx = 0
                 rx = 0
-                # 2-byte LE rates after bridge MAC
-                if stride == 17:
+                # Try 2-byte LE rates after bridge MAC
+                if p + 17 <= len(payload):
                     tx = struct.unpack("<H", payload[p+13:p+15])[0]
                     rx = struct.unpack("<H", payload[p+15:p+17])[0]
-                elif stride == 15:
+                    p += 17
+                elif p + 15 <= len(payload):
                     # 1-byte rates (multiply by 2 for PHY rate)
                     tx = payload[p+13] * 2
                     rx = payload[p+14] * 2
-                p += stride
+                    p += 15
+                else:
+                    p += 13
                 _LOGGER.debug("  Sta[%d]: %s bridge=%s TX=%d RX=%d", i, sta_mac, bridge_mac, tx, rx)
                 result["stations"].append({
                     "mac": sta_mac,
@@ -171,12 +194,13 @@ def parse_mx_get_param_cnf(data: bytes) -> bytes:
         return b""
     octets = payload[0]
     num = struct.unpack("<H", payload[1:3])[0]
-    if octets not in (1, 2, 4) or not 0 < num <= 2000:
-        return b""
-    end = 3 + octets * num
-    if end > len(payload):
-        return b""
-    return payload[3:end]
+    if octets in (1, 2, 4) and 0 < num <= 2000:
+        end = 3 + octets * num
+        if end <= len(payload):
+            return payload[3:end]
+    # A bad header or a value cut short yields no data: payload[3:] would be
+    # whatever happens to follow. Callers treat empty as "no value".
+    return b""
 
 #: Bit 11 of a rate field is a flag, not part of the rate (#121). Kept for diagnostics.
 RATE_CAPABILITY_FLAG = 0x0800
@@ -400,6 +424,7 @@ __all__ = [
     "parse_discover_cnf",
     "parse_mx_discover_cnf",
     "parse_mx_get_param_cnf",
+    "mx_nw_record_size",
     "parse_mx_nw_info_cnf",
     "parse_mx_nw_stats_cnf",
     "parse_mx_status_ind",

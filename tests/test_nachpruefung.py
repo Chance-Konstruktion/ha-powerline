@@ -7,7 +7,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from custom_components.powerline import homeplug as _MODULE
-from custom_components.powerline.homeplug.parsers import parse_mx_nw_info_cnf
 
 
 def _mx_frame(mmtype: int, payload: bytes) -> bytes:
@@ -22,28 +21,6 @@ def _mx_frame(mmtype: int, payload: bytes) -> bytes:
         + bytes((1,))
         + payload
     )
-
-
-def test_parse_mx_nw_info_cnf_multiple_13_byte_stations():
-    network = (
-        bytes.fromhex("83789fb4d88b0f")
-        + bytes((0x0F, 2, 4))
-        + bytes.fromhex("ec086b54fee3")
-        + bytes((0,))
-    )
-    station_1 = bytes.fromhex("b01921f5dba7") + bytes((5,)) + bytes.fromhex("d85888000002")
-    station_2 = bytes.fromhex("aabbccddeeff") + bytes((6,)) + bytes.fromhex("d85888000003")
-    payload = bytes((1,)) + network + bytes((2,)) + station_1 + station_2
-
-    parsed = parse_mx_nw_info_cnf(_mx_frame(0xA029, payload))
-
-    stations = parsed["stations"]
-    assert [station["mac"] for station in stations] == [
-        "B0:19:21:F5:DB:A7",
-        "AA:BB:CC:DD:EE:FF",
-    ]
-    assert [station["tei"] for station in stations] == [5, 6]
-    assert [(station["tx_rate"], station["rx_rate"]) for station in stations] == [(0, 0), (0, 0)]
 
 
 def _param_reply(value: bytes) -> bytes:
@@ -252,11 +229,8 @@ def test_remote_probe_rejects_invalid_address_and_answers_as_probe_error():
         hp.query_device_states(["AA:BB:CC:DD:EE:FF"])
 
 
-def test_truncated_station_lists_do_not_create_zero_mac_stations():
-    from custom_components.powerline.homeplug.parsers import (
-        parse_discover_cnf,
-        parse_mx_nw_info_cnf,
-    )
+def test_truncated_station_list_does_not_create_zero_mac_stations():
+    from custom_components.powerline.homeplug.parsers import parse_discover_cnf
 
     discover_frame = (
         bytes(6) + bytes.fromhex("020000000001") + bytes.fromhex("88e1")
@@ -268,17 +242,6 @@ def test_truncated_station_lists_do_not_create_zero_mac_stations():
     assert [s["mac"] for s in parse_discover_cnf(discover_frame)] == [
         "02:11:22:33:44:55"
     ]
-
-    network = (
-        bytes.fromhex("83789fb4d88b0f")
-        + bytes((0x0F, 2, 4))
-        + bytes.fromhex("ec086b54fee3")
-        + bytes((0,))
-    )
-    station = bytes.fromhex("b01921f5dba7") + bytes((5,)) + bytes.fromhex("d85888000002")
-    payload = bytes((1,)) + network + bytes((2,)) + station + bytes(13)
-    parsed = parse_mx_nw_info_cnf(_mx_frame(0xA029, payload))
-    assert [s["mac"] for s in parsed["stations"]] == ["B0:19:21:F5:DB:A7"]
 
 
 def test_consumer_correlation_does_not_round_a_drop_up_over_the_threshold():

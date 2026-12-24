@@ -60,7 +60,11 @@ MX_GET_STATION_CNF    = 0xA04D
 # actually Set Parameter — these aliases keep older call sites working.
 MX_ACTION_REQ         = MX_SET_PARAM_REQ
 MX_ACTION_CNF         = MX_SET_PARAM_CNF
-MX_ACTION_ALT_CNF     = 0xA069  # Alternative confirmation seen on some BCM firmware
+# Error confirmation: the adapter refused the request. Payload: reason(1) +
+# version(1) and MMTYPE(2 LE) of the refused request (mediaxtream-dissector).
+# A TL-PA7017 sent it for a malformed LED write that had no effect, and 0xA059
+# for the well-formed one; it was long mistaken for a second confirmation.
+MX_ERROR_CNF          = 0xA069
 MX_STATUS_IND         = 0x6046  # Periodic status indication (TX/RX rates, every 2-5s)
 
 # Valid confirmations for Set Parameter (0xA058).
@@ -68,10 +72,9 @@ MX_STATUS_IND         = 0x6046  # Periodic status indication (TX/RX rates, every
 # so accepting it as an ACK produces false positives. 0xA019 / 0xA05D / 0xA071
 # are responses to other requests; seeing those instead of a Set Parameter CNF
 # means the adapter silently ignored our write.
-_MX_ACTION_OK = frozenset((
-    MX_SET_PARAM_CNF,   # 0xA059 - Set Parameter confirmation
-    MX_ACTION_ALT_CNF,  # 0xA069 - alternative confirmation (BCM firmware)
-))
+_MX_ACTION_OK = frozenset((MX_SET_PARAM_CNF,))  # 0xA059
+# Either answer ends the wait for a Set Parameter reply.
+_MX_ACTION_DONE = _MX_ACTION_OK | {MX_ERROR_CNF}
 _MX_APPLY_OK = frozenset((MX_APPLY_CNF,))  # 0xA021 - Apply/commit confirmation
 
 # ── Qualcomm Vendor-Specific MMEs (0x88E1 + QCA OUI 00:B0:52) ──
@@ -90,8 +93,9 @@ VS_RS_DEV_REQ        = 0xA01C;  VS_RS_DEV_CNF        = 0xA01D  # reset/restart d
 # VS_MODULE_MAC=1<<0, VS_MODULE_PIB=1<<1, VS_MODULE_FORCE=1<<4. Intentionally
 # NOT used — a bad raw PIB write could lose the network key / brick the adapter.
 # Control instead goes through the chunked module-op path (0xA0B0, below): a
-# read-modify-write of the adapter's own PIB with the universal open checksum,
-# which the firmware rejects cleanly if malformed (never half-applied).
+# read-modify-write of the adapter's own PIB with the universal open checksum.
+# A malformed image is rejected at the close and never stored, but the running
+# PIB already holds the new bytes until the adapter restarts (see pib.py).
 # VS_SET_LED_BEHAVIOR (0xA094) has no payload struct in open-plc-utils, but the
 # Netgear utility uses it on INT6x00/INT7400 adapters (XAV5001/XAV5004, #122):
 # MMV=0x00, no FMI, count + 7 x 4-byte GPIO records. Replayed verbatim from the
@@ -120,10 +124,10 @@ QCA_PIB_SIZE  = 0x2370          # 9072 bytes (write-open total length)
 QCA_PIB_CHUNK = 0x0578          # 1400-byte transfer chunks
 # LED-behavior table: each LED is an 8-byte descriptor and byte[3] is the
 # enable flag (0x01 = on, 0x00 = off). tpPLC's "LED off" toggles the enable
-# byte of these 10 activity LEDs (the power LED stays on). Offsets verified
-# byte-for-byte against tpPLC writes to BOTH adapters; the LED region is
-# outside the 0x0374/0x03BC checksum coverage, so toggling it leaves those
-# fields untouched (exactly what tpPLC does).
+# byte of these 10 activity LEDs (the power LED stays on). All offsets have
+# o % 4 == 3, so each changed byte folds into byte 3 of both 0x0374/0x03BC
+# via qca_pib_set_byte. Ten equal changes cancel in uniform captures; a mixed
+# table can change an odd number of bytes and must update the checksum.
 QCA_LED_OFFSETS = (0x1ED3, 0x1EFB, 0x1F03, 0x1F1B, 0x1F23,
                    0x1F2B, 0x1F43, 0x1F4B, 0x1F53, 0x1F6B)
 # Config changes (QoS, power saving) also update two XOR-checksum fields. The
@@ -188,13 +192,13 @@ __all__ = [
     "ETH_MIN",
     "GIGLE_OUI",
     "HPAV_MME_HDR",
-    "MX_ACTION_ALT_CNF",
     "MX_ACTION_CNF",
     "MX_ACTION_REQ",
     "MX_APPLY_CNF",
     "MX_APPLY_REQ",
     "MX_DISCOVER_CNF",
     "MX_DISCOVER_REQ",
+    "MX_ERROR_CNF",
     "MX_GET_PARAM_CNF",
     "MX_GET_PARAM_REQ",
     "MX_GET_STATION_CNF",

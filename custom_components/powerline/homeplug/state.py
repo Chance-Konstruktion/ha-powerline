@@ -84,7 +84,7 @@ class StateMixin:
                             # LED report "on" while the lamps were physically off
                             # (#108) — better no state than a wrong one.
                             states[mac]["led"] = self.led_state_av1300(pib)
-                        elif size == AVM_PIB_SIZE:
+                        elif size == AVM_PIB_SIZE and self.is_fritz(mac):
                             # FRITZ!Powerline: the LED table sits at AVM's own
                             # offsets; the generic QCA offsets read past its end
                             # (0x1F6B > 0x1F23), so the guard failed and the LED
@@ -108,7 +108,7 @@ class StateMixin:
                             states[mac]["qos"] = qos_rev[qv]
                         if size == AV1300_PIB_SIZE:
                             states[mac]["power_saving"] =                             self.power_saving_state_av1300(pib)
-                        elif size == AVM_PIB_SIZE:
+                        elif size == AVM_PIB_SIZE and self.is_fritz(mac):
                             # AVM firmware has no power-saving setting (the FRITZ!
                             # app only exposes LED, restart and reset) — any byte
                             # read from the PIB would be a guess (#9 M3).

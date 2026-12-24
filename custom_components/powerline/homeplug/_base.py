@@ -34,9 +34,16 @@ class _HomeplugBase:
         # state and rate code must branch per MAC — never on one global guess.
         self._chipset_by_mac: dict[str, str] = {}
         self._led_success_macs: set[str] = set()
+        # Adapters that explicitly refused the last write (as opposed to
+        # staying silent). Every control command clears its adapter first.
+        self._write_rejected: set[str] = set()
         # Monotonic time of the last confirmed Broadcom LED write per adapter.
         # A second Apply immediately afterwards can hit firmware commit busy time.
         self._led_last_success: dict[str, float] = {}
+        # Last full PIB per adapter, and the bytes of a refused write the
+        # adapter may still serve: {offset: (stored, refused)}. See pib.py.
+        self._pib_last_read: dict[str, bytes] = {}
+        self._pib_refused: dict[str, dict[int, tuple[int, int]]] = {}
         # Firmware/HFID strings learned during discovery, used by FritzMixin to
         # identify AVM "Custom" firmware on AVM OUIs we don't list explicitly.
         self._fw_hint: dict[str, str] = {}
@@ -77,6 +84,10 @@ class _HomeplugBase:
         """Record a per-adapter chipset once a protocol response identifies it."""
         if mac:
             self._chipset_by_mac[mac.upper()] = chipset
+
+    def write_rejected(self, mac: str) -> bool:
+        """True if the adapter explicitly refused the last write."""
+        return mac.upper() in self._write_rejected
 
     def set_raw_frame_capture(self, enabled: bool) -> None:
         """Enable a bounded in-memory window of received response frames."""

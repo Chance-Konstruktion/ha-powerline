@@ -12,6 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_RAW_FRAMES, DEFAULT_RAW_FRAMES, DOMAIN
+from .homeplug.parsers import mx_nw_record_size
 from .membership import device_membership
 
 # async_redact_data applies these keys recursively, including inside config
@@ -230,17 +231,19 @@ def _safe_raw_frames(
             redactions.add("MEDIAXTREAM status Ethernet MACs")
 
         elif ethertype == 0x8912 and mmv == 2 and mmtype == 0xA029:
-            # §3 PROTOCOL.md: payload[0] is network count, followed by 17-byte
-            # records: NID(7), SNID, TEI, role, CCo MAC(6), security/flag.
+            # §3 PROTOCOL.md: payload[0] is network count, followed by records
+            # of 19 (some firmware: 17) bytes that start with NID(7), SNID,
+            # TEI, role, CCo MAC(6). The backup CCo MACs are part of the tail.
             if len(original) > 23:
                 count = original[23]
+                record_size = mx_nw_record_size(original[23:])
                 offset = 24
                 for _ in range(count):
-                    if offset + 17 > len(original):
+                    if offset + record_size > len(original):
                         break
                     mask_nid(offset)
                     mask_mac(offset + 10)
-                    offset += 17
+                    offset += record_size
                 if offset < len(original):
                     # A029 may append firmware-specific data after the counted
                     # network records: station lists whose entry size varies

@@ -94,7 +94,7 @@ Module codes for `VS_RD_MOD` / `VS_WR_MOD`: `VS_MODULE_MAC = 1<<0`, `VS_MODULE_P
 
 The MEDIAXTREAM Ethernet header is 14 bytes and its MME header is 9 bytes
 (§3), so the response payload begins at absolute frame offset **23**. The first
-payload byte is `NumNetworks`; each network record is 17 bytes:
+payload byte is `NumNetworks`; each network record is 19 bytes:
 
 | Absolute frame offset | Field | Length |
 |---|---|---:|
@@ -103,11 +103,20 @@ payload byte is `NumNetworks`; each network record is 17 bytes:
 | `32` | TEI | 1 byte |
 | `33` | Role | 1 byte |
 | `34:40` | CCo MAC | 6 bytes |
-| `40` | Security level / backup-CCo flag | 1 byte |
+| `40` | Network kind (0 in-home, 1 access) | 1 byte |
+| `41` | Number of coordinating networks | 1 byte |
+| `42` | Station status (0 joined, 1 and 2 not joined) | 1 byte |
 
-Further network records repeat in 17-byte increments. These are the offsets
-used by `parse_mx_nw_info_cnf()` and by the diagnostics redactor; the NID and
-CCo MAC occupy the exact byte ranges above, not offsets relative to the payload.
+Further network records repeat in 19-byte increments. After the last record
+follows one 6-byte backup CCo MAC per network (all zero: none), then zero
+padding; there is no station list. Adapters also list networks that are merely
+in range, so only the record with status 0 names the adapter's own CCo.
+Source: `serock/pla-util` (wiki) and `serock/mediaxtream-dissector`.
+
+These are the offsets used by `parse_mx_nw_info_cnf()` and by the diagnostics
+redactor; the NID and CCo MAC occupy the exact byte ranges above, not offsets
+relative to the payload. A response that does not fit this layout is still read
+as 17-byte records followed by a station list (`mx_nw_record_size()`).
 
 ### Get Parameter (`0xA05C`)
 ```
@@ -124,6 +133,8 @@ payload : ParamID            (2 bytes LE)
           NumElements        (2 bytes LE)
           Value              (OctetsPerElement × NumElements)
 confirm : 0xA059 with empty payload = success
+          0xA069 = refused: reason (1 byte), version (1 byte) and
+          MMTYPE (2 bytes LE) of the refused request
 ```
 
 ---
@@ -275,9 +286,9 @@ Qualcomm Atheros HomePlug AV Device
 > 🛡️ **Why this can't brick an adapter.** We never write a hard-coded PIB — only
 > the device's own image with a handful of bytes changed, and the frames are
 > **byte-identical to tpPLC's** (verified against captures from both adapters).
-> Because the open checksum is now correct, a malformed write is cleanly
-> **rejected** (close status `31 00 30`) rather than half-applied, and the
-> integration detects that and reverts the entity. Raw `VS_WR_MOD` (`0xA020`) /
+> A malformed write is **rejected** at the close (status `31 00 30` or
+> `31 00 5d`) and never stored, and the integration detects that and reverts the
+> entity. Raw `VS_WR_MOD` (`0xA020`) /
 > `VS_MOD_NVM` (`0xA028`), which *could* corrupt the config, are deliberately
 > **never** sent.
 
@@ -334,8 +345,8 @@ The `token` is a client-chosen 2-byte transaction id (same across open/data/clos
 on the wire it appears as `00 XX XX 00` at payload offset 13.
 The write-open `checksum` is the value the adapter validates to **apply** (not
 just store) the write — send a wrong one and the close confirm returns status
-`31 00 30` and the bytes never take effect (LED won't toggle, etc.); a correct
-one returns `00 00 00`. **Cracked:** it is the open-plc-utils `checksum32` —
+`31 00 30` and the write is not stored; a correct one returns `00 00 00`.
+**Cracked:** it is the open-plc-utils `checksum32` —
 the bitwise complement of a 32-bit XOR-fold over the whole PIB (little-endian
 words), stored little-endian:
 
@@ -349,6 +360,16 @@ checksum = (~fold) & 0xFFFFFFFF   # stored LE
 This is **universal** (no adapter-specific key) and is computed directly from the
 PIB being written by `qca_pib_checksum()`. The previous `0x0376 XOR 91 cb ab 39`
 formula was an artifact cracked from a single adapter and did not generalize.
+
+**What the close checks** (QCA7420 firmware 1.4.0.20 and 1.5.0.26): first the
+open checksum over the whole transferred image (`31 00 30`), then the checksums
+inside the PIB's own section headers (`31 00 5d`).
+
+> ⚠️ **A rejected write is still readable.** The data frames change the running
+> PIB before the close is checked. After `31 00 30` or `31 00 5d` a read returns
+> the new bytes until the adapter restarts, although nothing was stored. Whoever
+> edits that image next would store the rejected change too. `_qca_read_pib()`
+> puts the stored values back until the adapter stops serving the rejected ones.
 
 ### Decoded: QoS + PHY rate (QCA7420)
 **QoS** is a 2-byte value in the PIB at **`0x0ADC`** (LE):
@@ -379,10 +400,14 @@ XORs each delta into the checksums at `o % 4`** — no need to know the checksum
 algorithm, and it reproduces tpPLC's bytes exactly. `qca_pib_set_byte()`
 implements this; LED/QoS/power saving all go through the PIB read-modify-write.
 
-> Note: the 10 LED bytes all sit at offset `o % 4 == 3`, but they fall **outside**
-> the byte range covered by these two section checksums, so LED toggles leave
-> `0x0374`/`0x03BC` unchanged. The whole-PIB **open checksum** (above) still
-> changes on every write and is what the adapter validates before applying.
+> The 10 LED bytes all sit at offset `o % 4 == 3`, so each changed byte
+> contributes its XOR delta to byte 3 of both section checksums via
+> `qca_pib_set_byte()`. In the uniform tpPLC captures all ten bytes change
+> together, an even count whose XOR deltas cancel; this is why those captures
+> show no section-checksum delta. The factory WPA4220 V5 table is mixed
+> (`0 0 0 0 0 1 1 1 1 1`): switching it to all-on changes only five bytes,
+> so both section-checksum bytes must be updated. The whole-PIB **open checksum**
+> is independently recalculated from the complete PIB on every write.
 
 **PHY rate** comes from `VS_NW_INFO` (`0xA039`). The confirm ends in a **station
 list**, one 24-byte entry per peer:
@@ -526,10 +551,13 @@ close status 31 00 5d`):
 1. **Different PIB size.** A captured 510E PIB is **9796 bytes** (`0x2644`); the
    generic AV500 PIB is **9072 bytes** (`0x2370`, `QCA_PIB_SIZE`). The generic
    read/write used `QCA_PIB_SIZE`, so it read/wrote only the **first 9072 bytes**
-   of the 9796-byte image — truncating the PIB and sending a wrong open
-   length/checksum, which the firmware rejects. The fix reads/writes the
-   adapter's **real size** (`AVM_PIB_SIZE = 0x2644`); the open length and
-   checksum are derived from `len(pib)`, so they come out correct.
+   of the 9796-byte image. The fix reads/writes the adapter's **real size**
+   (`AVM_PIB_SIZE = 0x2644`); the open length and checksum are derived from
+   `len(pib)`. The short length was **not** what `31 00 5d` complained about:
+   the firmware accepts 9072 bytes on such an adapter if all checksums match and
+   keeps the remaining bytes. `5d` means a section checksum inside the PIB is
+   wrong. The LED path of that time changed LED bytes without updating those
+   checksums, which is the likely cause.
 2. **Different LED-table offsets.** AVM's larger PIB lays out **7** LED-enable
    bytes at `FRITZ_LED_OFFSETS = (0x1ED3, 0x1EFB, 0x1F03, 0x1F0B, 0x1F13,
    0x1F1B, 0x1F23)` (`0x00` = on, `0x01` = off) — different from the generic
@@ -555,7 +583,11 @@ re-sends the close several times until it gets the `0x0112` confirm (status
 all-zero). `_qca_write_pib(..., close_retries=8)` mirrors this.
 
 **Detection** (`fritz.py`): AVM OUI (`5C:49:79`, …) or an `AVM`/`FRITZ` marker in
-the firmware/HFID string.
+the firmware/HFID string. PIB length `0x2644` is only a transfer boundary, not
+an AVM identity: the TL-WPA4220 V5 also has this length. State reads therefore
+select AVM-specific LED offsets and the no-power-saving result only after the
+OUI/firmware identity check; otherwise generic QCA offsets and power-saving
+bytes remain in use.
 
 ### FRITZ!Powerline 1220E identification (QCA7500)
 

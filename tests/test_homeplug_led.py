@@ -283,7 +283,51 @@ class TestQcaLedPib(TestCase):
         for o in offsets:
             self.assertEqual(written[o], 0x00)          # ON = 0x00
         changed = [i for i in range(size) if written[i] != pib[i]]
-        self.assertEqual(sorted(changed), sorted(offsets))  # nothing else touched
+        self.assertEqual(sorted(changed), sorted(offsets))  # captured uniform table: XOR deltas cancel
+
+    def test_mixed_factory_led_table_updates_section_checksums(self) -> None:
+        """The WPA4220 V5 factory table has five 0s then five 1s.
+
+        Turning it on changes only five bytes. Each delta must therefore be
+        folded into byte 3 of both section checksums, unlike the uniform
+        ten-byte tpPLC capture where the checksum deltas cancel.
+        """
+        hp = HomeplugAV("eth0")
+        size = _MODULE.QCA_PIB_SIZE
+        offsets = _MODULE.QCA_LED_OFFSETS
+        pib = bytearray(size)
+        for o in offsets[5:]:
+            _MODULE.qca_pib_set_byte(pib, o, 0x01)
+        self.assertEqual([pib[o] for o in offsets],
+                         [0, 0, 0, 0, 0, 1, 1, 1, 1, 1])
+
+        expected = bytearray(pib)
+        for o in offsets:
+            _MODULE.qca_pib_set_byte(expected, o, 0x00)
+        captured = {}
+
+        def fake_write(mac, buf):
+            captured["pib"] = bytes(buf)
+            return True
+
+        def fake_read_chunk(dst, mac, off, clen):
+            return captured["pib"][off:off + clen]
+
+        with (
+            patch.object(hp, "_qca_read_pib", return_value=bytes(pib)),
+            patch.object(hp, "_qca_write_pib", side_effect=fake_write),
+            patch.object(hp, "_qca_read_chunk", side_effect=fake_read_chunk),
+        ):
+            self.assertTrue(hp._set_led_qualcomm("AA:BB:CC:DD:EE:FF", True))
+
+        written = captured["pib"]
+        self.assertEqual(written, bytes(expected))
+        self.assertEqual([written[o] for o in offsets], [0] * 10)
+        checksum_bytes = {o + 3 for o in _MODULE.QCA_CKSUM_OFFSETS}
+        changed = {i for i in range(size) if written[i] != pib[i]}
+        self.assertEqual(changed, set(offsets[5:]) | checksum_bytes)
+        for offset in checksum_bytes:
+            self.assertNotEqual(written[offset], pib[offset])
 
     def test_aborts_on_unexpected_led_table(self) -> None:
         """If the LED-table bytes aren't 0x00/0x01, refuse to write."""
@@ -545,6 +589,61 @@ class TestHomeplugSetLed(TestCase):
         self.assertNotIn("may not be supported via Layer 2", joined)
 
 
+class TestBroadcomRejection(TestCase):
+    """0xA069 refuses a Set Parameter; the Apply that follows is still confirmed."""
+
+    MAC = "02:50:4C:00:00:01"
+
+    def setUp(self) -> None:
+        self.refuse = True
+        self.sent = []
+        self.hp = HomeplugAV("eth0")
+        for target, value in (("_send_recv", self._reply), ("_open_hpav", MagicMock()),
+                              ("_open_mx", MagicMock()), ("_close", MagicMock())):
+            patcher = patch.object(self.hp, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        sleeper = patch("time.sleep")
+        sleeper.start()
+        self.addCleanup(sleeper.stop)
+
+    def _reply(self, _sock, frame, *_args, **_kwargs):
+        mme = _mme_type(frame)
+        self.sent.append(mme)
+        if mme == _MODULE.MX_GET_PARAM_REQ:
+            value = bytes(200)
+            answer, payload = _MODULE.MX_GET_PARAM_CNF, b"\x01\xc8\x00" + value
+        elif mme == MX_SET_PARAM_REQ:
+            # Reason, then version and MMTYPE of the refused request.
+            answer, payload = ((0xA069, bytes.fromhex("000258a0")) if self.refuse
+                               else (MX_SET_PARAM_CNF, b""))
+        elif mme == MX_APPLY_REQ:
+            answer, payload = MX_APPLY_CNF, b""
+        else:
+            return []
+        header = b"\x02" + answer.to_bytes(2, "little") + bytes.fromhex("0000001f8401")
+        return [(answer, self.MAC, bytes(12) + b"\x89\x12" + header + payload)]
+
+    def test_refused_writes_are_failures(self) -> None:
+        for name, value in (("set_led", False), ("set_power_saving", True),
+                            ("set_qos_priority", "gaming")):
+            for chipset in ("broadcom", "unknown"):
+                with self.subTest(name=name, chipset=chipset):
+                    self.hp._chipset_by_mac = {self.MAC: chipset}
+                    self.assertFalse(getattr(self.hp, name)(self.MAC, value))
+
+    def test_refused_led_write_is_sent_once(self) -> None:
+        """Every repetition would send another Apply."""
+        self.hp._led_last_success = {self.MAC: 0.0}
+        self.hp.set_led(self.MAC, False)
+        self.assertEqual([MX_SET_PARAM_REQ, MX_SET_PARAM_REQ, MX_APPLY_REQ], self.sent)
+
+    def test_accepted_write_after_a_refusal(self) -> None:
+        self.hp.set_led(self.MAC, False)
+        self.refuse = False
+        self.assertTrue(self.hp.set_led(self.MAC, False))
+
+
 class TestQcaQos(TestCase):
     """QCA QoS write maintains the XOR checksums to match tpPLC byte-for-byte."""
 
@@ -580,6 +679,105 @@ class TestQcaQos(TestCase):
         self.assertEqual(struct.unpack_from("<H", w, qoff)[0], 0xFA41)
         self.assertEqual(struct.unpack_from("<H", w, c0)[0], 0xABB6)
         self.assertEqual(struct.unpack_from("<H", w, c1)[0], 0x4837)
+
+
+class _FakeQca:
+    """Module-op side of a QCA7420: data frames reach the running PIB before the close.
+
+    A rejected close leaves them there. Only an accepted close updates the
+    stored image, and that is what the adapter starts from.
+    """
+
+    def __init__(self, reject: bytes = b"\x31\x00\x30") -> None:
+        self.stored = bytes(_MODULE.QCA_PIB_SIZE)
+        self.running = bytearray(self.stored)
+        self.reject = reject
+        self.drop_data_at = None
+
+    def restart(self) -> None:
+        self.running = bytearray(self.stored)
+
+    def send_recv(self, _sock, frame, *_args, **_kwargs):
+        payload = frame[ETH_HDR + 6:]
+        op = payload[4:6]
+        reply = bytearray(27)
+        if op == b"\x01\x00":
+            length, offset = _struct.unpack_from("<HH", payload, 17)
+            _struct.pack_into("<I", reply, 23, offset)
+            reply += self.running[offset:offset + length]
+        elif op == b"\x01\x11":
+            length, offset = _struct.unpack_from("<HI", payload, 22)
+            self.running[offset:offset + length] = payload[28:28 + length]
+            if offset == self.drop_data_at:
+                return []
+        elif op == b"\x01\x12":
+            reply[:3] = self.reject
+            if not any(self.reject):
+                self.stored = bytes(self.running)
+        return [(_MODULE.VS_MOD_OP_CNF, "AA:BB:CC:DD:EE:FF",
+                 frame[:ETH_HDR + 6] + bytes(reply))]
+
+
+class TestRejectedPibWrite(TestCase):
+    """A rejected write stays readable until the restart but is not stored."""
+
+    MAC = "AA:BB:CC:DD:EE:FF"
+
+    def setUp(self) -> None:
+        self.adapter = _FakeQca()
+        self.hp = HomeplugAV("eth0")
+        self.hp._mark_chipset(self.MAC, "qualcomm")
+        for target, value in (("_send_recv", self.adapter.send_recv),
+                              ("_open_hpav", MagicMock()), ("_open_mx", MagicMock()),
+                              ("_pib_size", lambda _mac: _MODULE.QCA_PIB_SIZE)):
+            patcher = patch.object(self.hp, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        sleeper = patch("time.sleep")
+        sleeper.start()
+        self.addCleanup(sleeper.stop)
+
+    def _qos(self) -> str:
+        return self.hp.query_device_states([self.MAC])[self.MAC]["qos"]
+
+    def _stored_qos(self) -> int:
+        return _struct.unpack_from("<H", self.adapter.stored, _MODULE.QCA_QOS_OFFSET)[0]
+
+    def test_state_shows_the_stored_value(self) -> None:
+        self.assertFalse(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.assertNotEqual(bytes(self.adapter.running), self.adapter.stored)
+        self.assertEqual(self._qos(), "internet")
+
+    def test_retry_writes_again_instead_of_reporting_success(self) -> None:
+        self.assertFalse(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.assertFalse(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.adapter.reject = bytes(3)
+        self.assertTrue(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.assertEqual(self._stored_qos(), 0xFA41)
+        self.assertEqual(self._qos(), "gaming")
+
+    def test_next_write_does_not_store_the_rejected_change(self) -> None:
+        self.assertFalse(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.adapter.reject = bytes(3)
+        self.assertTrue(self.hp.set_led(self.MAC, False))
+        self.assertEqual(self._stored_qos(), 0x0000)
+        self.assertEqual(self.adapter.stored[_MODULE.QCA_LED_OFFSETS[0]], 0x01)
+
+    def test_write_broken_off_before_the_close(self) -> None:
+        self.adapter.drop_data_at = 2 * _MODULE.QCA_PIB_CHUNK
+        self.assertFalse(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.assertNotEqual(bytes(self.adapter.running), self.adapter.stored)
+        self.assertEqual(self._qos(), "internet")
+
+    def test_restart_ends_the_correction(self) -> None:
+        self.assertFalse(self.hp.set_qos_priority(self.MAC, "gaming"))
+        self.adapter.restart()
+        self.assertEqual(self._qos(), "internet")
+        # Another tool stores the same value later: it is real now.
+        for image in (self.adapter.running, stored := bytearray(self.adapter.stored)):
+            _struct.pack_into("<H", image, _MODULE.QCA_QOS_OFFSET, 0xFA41)
+        self.adapter.stored = bytes(stored)
+        self.assertEqual(self._qos(), "gaming")
 
 
 class TestQcaPibChecksum(TestCase):
@@ -908,6 +1106,33 @@ class TestFritzStateQuery(TestCase):
         # better no state than a wrong one (same guard as the write path).
         states = self._query(self._pib(0x42))
         self.assertIsNone(states[self.FRITZ]["led"])
+
+    def test_non_avm_with_avm_pib_size_uses_generic_qca_layout(self) -> None:
+        """0x2644 is a size boundary, not proof that the adapter is AVM."""
+        mac = "EC:08:6B:54:FE:E3"  # TP-Link OUI, no AVM firmware marker
+        hp = HomeplugAV("eth0")
+        hp._chipset_by_mac = {mac: "qualcomm"}
+        hp._sock_mx = MagicMock()
+        hp._sock_hpav = MagicMock()
+        pib = bytearray(AVM_PIB_SIZE)
+        for offset in _MODULE.QCA_LED_OFFSETS:
+            pib[offset] = 0x01  # generic QCA table says LEDs are off
+        pib[QCA_POWERSAVE_PROBE] = 0x01
+        # This AVM-only offset is deliberately implausible. It must not divert
+        # this TP-Link into AVM's seven-byte LED table / no-power-saving path.
+        self.assertNotIn(FRITZ_LED_OFFSETS[3], _MODULE.QCA_LED_OFFSETS)
+        pib[FRITZ_LED_OFFSETS[3]] = 0x42
+
+        with (
+            patch.object(hp, "_open_hpav"),
+            patch.object(hp, "_close"),
+            patch.object(hp, "_pib_size", return_value=AVM_PIB_SIZE),
+            patch.object(hp, "_qca_read_pib", return_value=bytes(pib)),
+        ):
+            states = hp.query_device_states([mac])
+
+        self.assertIs(False, states[mac]["led"])
+        self.assertIs(True, states[mac]["power_saving"])
 
 
 class TestQueryStatesPerAdapterErrors(TestCase):
