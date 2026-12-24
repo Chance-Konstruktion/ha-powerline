@@ -97,3 +97,7 @@ def _engine_check(engine_checks, name):
 
 def test_probe_short_module_op_reply_is_rejected(engine_checks):
     _engine_check(engine_checks, "short-modop")
+
+
+def test_probe_pib_size_is_probed_again_after_silence(engine_checks):
+    _engine_check(engine_checks, "pib-size-retry")

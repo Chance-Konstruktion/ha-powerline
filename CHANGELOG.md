@@ -69,6 +69,7 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 - **ESPHome-Sonde: Firmware-Antworten fremder Stationen werden ignoriert.** Die Sonde übernimmt ein VS_SW_VER nur noch vom gefragten Adapter, nicht mehr von einem anderen Teilnehmer.
 - **ESPHome-Sonde fragt die Firmware auch mit MMV 0 ab.** Bleibt die übliche Anfrage unbeantwortet, holt die Sonde die Firmware nach, wie es die Integration schon tut.
 - **ESPHome-Sonde verwirft zu kurze Modul-Antworten.** Eine abgeschnittene PIB-Antwort gilt nicht mehr als gelesener Block; die Sonde liest keine Restbytes aus dem Puffer als Zustand.
+- **ESPHome-Sonde merkt sich eine PIB-Größe nach einem Aussetzer nicht mehr falsch.** Ein AV1300-Adapter erscheint nach einem kurzen Ausfall wieder mit LED-Zustand und richtigen Werten statt dauerhaft als generischer AV500.
 
 ## [261217] - 2026-12-17
 

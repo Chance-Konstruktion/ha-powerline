@@ -1105,6 +1105,7 @@ uint32_t Engine::pib_size(const Mac &mac) {
     if (e.first == mac)
       return e.second;
   uint32_t size = QCA_PIB_SIZE;
+  bool conclusive = true;
   for (uint32_t candidate : {AV1300_PIB_SIZE, AVM_PIB_SIZE}) {
     if (candidate <= QCA_PIB_SIZE)
       continue;
@@ -1115,7 +1116,13 @@ uint32_t Engine::pib_size(const Mac &mac) {
       break;
     }
   }
-  pib_size_by_mac_.push_back({mac, size});
+  if (size == QCA_PIB_SIZE && conclusive) {
+    // Only remember the generic size when the adapter actually answered
+    // inside it; a silent adapter is probed again next time.
+    conclusive = pib_readable(mac, QCA_PIB_SIZE - 16);
+  }
+  if (conclusive)
+    pib_size_by_mac_.push_back({mac, size});
   return size;
 }
 

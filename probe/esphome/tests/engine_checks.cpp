@@ -99,6 +99,63 @@ static int check_short_modop() {
   return 0;
 }
 
+static void serve_pib(TestTransport &tt, const uint8_t *frame, size_t len,
+                      const Mac &mac, const Bytes &pib, bool enabled) {
+  if (!enabled || len < 41)
+    return;
+  if (frame[12] != 0x88 || frame[13] != 0xE1 || frame[14] != 0x00)
+    return;
+  uint16_t mmtype = static_cast<uint16_t>(frame[15] | (frame[16] << 8));
+  if (mmtype != VS_MOD_OP_REQ || std::memcmp(frame, mac.data(), 6) != 0)
+    return;
+  const uint8_t *hdr = frame + 20;
+  uint32_t clen = static_cast<uint32_t>(hdr[17] | (hdr[18] << 8));
+  uint32_t off = static_cast<uint32_t>(hdr[19] | (hdr[20] << 8));
+  if (off + clen > pib.size())
+    return;
+  Bytes r;
+  r.insert(r.end(), tt.own.begin(), tt.own.end());
+  r.insert(r.end(), mac.begin(), mac.end());
+  Bytes head = from_hex("88e100b1a000b052");
+  r.insert(r.end(), head.begin(), head.end());
+  Bytes pl(27, 0);
+  pl[23] = static_cast<uint8_t>(off & 0xFF);
+  pl[24] = static_cast<uint8_t>((off >> 8) & 0xFF);
+  pl[25] = static_cast<uint8_t>((off >> 16) & 0xFF);
+  pl[26] = static_cast<uint8_t>((off >> 24) & 0xFF);
+  r.insert(r.end(), pl.begin(), pl.end());
+  r.insert(r.end(), pib.begin() + off, pib.begin() + off + clen);
+  tt.enqueue(0, r);
+}
+
+static int check_pib_size_retry() {
+  TestTransport t;
+  Mac mac;
+  if (!mac_from_str("3C:52:A1:A9:1C:4F", mac))
+    return 2;
+  bool enabled = false;
+  Bytes pib(22344, 0);
+  static const uint32_t led_offsets[11] = {0x255F, 0x2587, 0x258F, 0x2597, 0x259F, 0x25A7,
+                                           0x25AF, 0x25B7, 0x25BF, 0x25C7, 0x25CF};
+  for (uint32_t o : led_offsets)
+    pib[o] = 0x01;  // LEDs off
+  t.on_send = [&](TestTransport &tt, const uint8_t *frame, size_t len) {
+    serve_pib(tt, frame, len, mac, pib, enabled);
+  };
+  Engine engine(&t);
+  engine.mark_chipset(mac, Chip::QUALCOMM);
+  // First state query while the adapter is silent: nothing may be cached.
+  auto first = engine.query_states({"3C:52:A1:A9:1C:4F"});
+  (void)first;
+  enabled = true;
+  auto second = engine.query_states({"3C:52:A1:A9:1C:4F"});
+  if (second.size() != 1 || second[0].second.led != Tri::FALSE_) {
+    std::fprintf(stderr, "AV1300 LED state was not read after the silent poll\n");
+    return 1;
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc < 2) {
     std::fprintf(stderr, "usage: engine_checks <check>\n");
@@ -107,6 +164,8 @@ int main(int argc, char **argv) {
   std::string check = argv[1];
   if (check == "short-modop")
     return check_short_modop();
+  if (check == "pib-size-retry")
+    return check_pib_size_retry();
   std::fprintf(stderr, "unknown check: %s\n", check.c_str());
   return 2;
 }
