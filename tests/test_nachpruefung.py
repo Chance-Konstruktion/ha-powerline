@@ -225,3 +225,12 @@ def test_mixed_led_table_reports_unknown_state():
              patch.object(hp, "_qca_read_pib", return_value=bytes(pib)):
             states = hp.query_device_states([mac])
         assert states[mac]["led"] is None, mac
+
+
+def test_parse_mx_get_param_cnf_rejects_invalid_or_truncated_value():
+    from custom_components.powerline.homeplug.parsers import parse_mx_get_param_cnf
+
+    invalid_octets = _mx_frame(0xA05D, bytes((0, 1, 0)) + bytes.fromhex("02a00112"))
+    truncated = _mx_frame(0xA05D, bytes((4, 2, 0)) + bytes.fromhex("02a00112"))
+    assert parse_mx_get_param_cnf(invalid_octets) == b""
+    assert parse_mx_get_param_cnf(truncated) == b""

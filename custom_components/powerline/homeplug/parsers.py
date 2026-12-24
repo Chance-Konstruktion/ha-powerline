@@ -165,12 +165,12 @@ def parse_mx_get_param_cnf(data: bytes) -> bytes:
         return b""
     octets = payload[0]
     num = struct.unpack("<H", payload[1:3])[0]
-    if octets in (1, 2, 4) and 0 < num <= 2000:
-        end = 3 + octets * num
-        if end <= len(payload):
-            return payload[3:end]
-    # Fallback: best-effort, skip the 3-byte header.
-    return payload[3:]
+    if octets not in (1, 2, 4) or not 0 < num <= 2000:
+        return b""
+    end = 3 + octets * num
+    if end > len(payload):
+        return b""
+    return payload[3:end]
 
 #: Bit 11 of a rate field is a flag, not part of the rate (#121). Kept for diagnostics.
 RATE_CAPABILITY_FLAG = 0x0800
