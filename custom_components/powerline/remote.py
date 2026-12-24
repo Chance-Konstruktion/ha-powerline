@@ -50,10 +50,10 @@ class RemoteHomeplug:
         self.plc_links: dict[tuple[str, str], dict[str, int]] = {}
 
     def _get(self, path: str) -> Any:
-        request = urllib.request.Request(f"{self.url}{path}")
-        if self.token:
-            request.add_header("Authorization", f"Bearer {self.token}")
         try:
+            request = urllib.request.Request(f"{self.url}{path}")
+            if self.token:
+                request.add_header("Authorization", f"Bearer {self.token}")
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as err:
@@ -64,21 +64,40 @@ class RemoteHomeplug:
     def discover(self, timeout: float = 5.0) -> list[dict[str, Any]]:
         """Run discovery on the probe; also refreshes ``plc_links``."""
         data = self._get(f"/v1/discover?timeout={float(timeout)}")
+        if not isinstance(data, dict):
+            raise ProbeError("probe answered with an invalid discovery payload")
+        raw_links = data.get("plc_links", [])
+        devices = data.get("devices", [])
+        if not isinstance(raw_links, list) or not isinstance(devices, list) or not all(
+            isinstance(device, dict) for device in devices
+        ):
+            raise ProbeError("probe answered with an invalid discovery payload")
         links: dict[tuple[str, str], dict[str, int]] = {}
-        for entry in data.get("plc_links", []):
-            src, dst, rates = entry
-            links[(str(src).upper(), str(dst).upper())] = dict(rates)
+        try:
+            for entry in raw_links:
+                src, dst, rates = entry
+                if not isinstance(rates, dict):
+                    raise TypeError
+                links[(str(src).upper(), str(dst).upper())] = dict(rates)
+        except (TypeError, ValueError):
+            raise ProbeError("probe answered with an invalid discovery payload") from None
         self.plc_links = links
-        return list(data.get("devices", []))
+        return list(devices)
 
     def query_device_states(self, macs: list[str]) -> dict[str, dict[str, Any]]:
         """LED / QoS / power-saving state as read by the probe."""
         query = ",".join(macs)
-        return dict(self._get(f"/v1/states?macs={query}"))
+        data = self._get(f"/v1/states?macs={query}")
+        if not isinstance(data, dict):
+            raise ProbeError("probe answered with an invalid state payload")
+        return dict(data)
 
     def ping(self) -> dict[str, Any]:
         """Probe identity and version, used by the config flow."""
-        return dict(self._get("/v1/info"))
+        data = self._get("/v1/info")
+        if not isinstance(data, dict):
+            raise ProbeError("probe answered with an invalid info payload")
+        return dict(data)
 
     # -- control: deliberately not forwarded (see module docstring) ---------
 

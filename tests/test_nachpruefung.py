@@ -234,3 +234,19 @@ def test_parse_mx_get_param_cnf_rejects_invalid_or_truncated_value():
     truncated = _mx_frame(0xA05D, bytes((4, 2, 0)) + bytes.fromhex("02a00112"))
     assert parse_mx_get_param_cnf(invalid_octets) == b""
     assert parse_mx_get_param_cnf(truncated) == b""
+
+
+def test_remote_probe_rejects_invalid_address_and_answers_as_probe_error():
+    from custom_components.powerline.remote import ProbeError, RemoteHomeplug
+
+    with pytest.raises(ProbeError):
+        RemoteHomeplug("").ping()
+
+    hp = RemoteHomeplug("http://127.0.0.1:9")
+    hp._get = lambda path: []
+    with pytest.raises(ProbeError):
+        hp.ping()
+    with pytest.raises(ProbeError):
+        hp.discover(1.0)
+    with pytest.raises(ProbeError):
+        hp.query_device_states(["AA:BB:CC:DD:EE:FF"])
