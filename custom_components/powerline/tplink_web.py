@@ -193,7 +193,7 @@ def normalize_host(host: str) -> str:
     ):
         raise WebError(STAGE_HOST, "not a plain host or host:port")
     name, _, port = value.partition(":")
-    if not name or (port and (not port.isdigit() or not 0 < int(port) < 65536)):
+    if not name or (port and (not (port.isascii() and port.isdigit()) or not 0 < int(port) < 65536)):
         raise WebError(STAGE_HOST, "invalid port")
     return value
 
@@ -564,7 +564,7 @@ class SuSession:
             )
         try:
             answer = json.loads(data.decode("utf-8", errors="replace"))
-        except ValueError:
+        except (ValueError, RecursionError):
             raise WebError(
                 STAGE_TOKEN, f"{step}: answer is not JSON ({len(data)} bytes)"
             ) from None
@@ -598,7 +598,7 @@ class SuSession:
         if isinstance(answer.get("data"), str) and "success" not in answer:
             try:
                 answer = json.loads(su_aes_decrypt(answer["data"], self.key, self.iv))
-            except (ValueError, UnicodeDecodeError):
+            except (ValueError, UnicodeDecodeError, RecursionError):
                 raise WebError(STAGE_TOKEN, f"{step}: answer could not be decrypted") from None
             if not isinstance(answer, dict):
                 raise WebError(STAGE_TOKEN, f"{step}: unexpected JSON answer")
@@ -894,6 +894,8 @@ def _su_shape(body: bytes) -> str:
     """Structure of a JSON answer: keys, flags and value lengths, no values."""
     try:
         answer = json.loads(body.decode("utf-8", errors="replace"))
+    except RecursionError:
+        return f"{len(body)} bytes, JSON nested too deeply"
     except ValueError:
         plain = " ".join(_TAG.sub(" ", body.decode("utf-8", errors="replace")).split())
         return f"{len(body)} bytes, not JSON: {plain[:120]!r}"
@@ -913,4 +915,7 @@ def _su_shape(body: bytes) -> str:
             return "{" + ", ".join(f"{k}: {describe(v)}" for k, v in list(value.items())[:8]) + "}"
         return type(value).__name__
 
-    return "JSON " + describe(answer)
+    try:
+        return "JSON " + describe(answer)
+    except RecursionError:
+        return f"{len(body)} bytes, JSON nested too deeply"
