@@ -4,6 +4,20 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
 
 ## [Unreleased]
 
+### Fixed
+- Modell und Firmware bleiben sichtbar, auch wenn ein Adapter einmal nicht antwortet.
+  Eine neue Firmware wird innerhalb einer Stunde erkannt.
+- Bei mehreren Adaptern in einer Broadcom-Antwort fehlen keine Stationen mehr, und
+  abgeschnittene Antworten erzeugen keine Geister-Adapter.
+- Ein AV1300-Adapter, der beim ersten Kontakt nicht antwortet, wird später noch erkannt.
+- Ein ausgefallener Hauptadapter erscheint auf dem Grundriss als offline.
+- Unklare LED-Werte und kaputte Antworten werden verworfen statt geraten.
+- Netzwerk-Sockets werden auch nach einer abgebrochenen Suche geschlossen.
+- Eine falsche Adresse der Remote-Probe führt im Einrichtungsdialog zu einer Meldung statt
+  zu einem Absturz.
+- Verbraucher-Hinweise erscheinen erst ab vollen 30 % Einbruch.
+- **Diagnose**: Rohantworten maskieren auch Parameterwerte und Qualcomm-Verbindungsdaten.
+
 ## [261217] - 2026-12-17
 
 ### Added

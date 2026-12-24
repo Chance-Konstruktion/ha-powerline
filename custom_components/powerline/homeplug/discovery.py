@@ -72,6 +72,10 @@ def _hfid_text(val: bytes) -> str:
     return "".join(c for c in txt if " " <= c <= "~").strip()
 
 
+#: Seconds after which model and firmware are asked for again.
+DEVICE_INFO_MAX_AGE = 3600.0
+
+
 class DiscoveryMixin:
     """Adapter discovery and PHY-rate collection."""
 
@@ -690,24 +694,53 @@ class DiscoveryMixin:
     # ── Device Info ───────────────────────────────────────
 
     def _fetch_device_info(self, devices: dict, deadline: float | None = None):
+        """Fill in model and firmware, reusing answers of earlier polls.
+
+        Every poll starts from empty device dicts. A recent answer is reused
+        instead of queried again. After DEVICE_INFO_MAX_AGE the adapter is
+        asked again, so a firmware update shows up without a restart; if it
+        stays silent then, the last known values remain.
+        """
+        cache = self._device_info_cache
+        now = time.monotonic()
+        reused = set()
+        for mac, dev in devices.items():
+            known = cache.get(mac)
+            if known and now - known["at"] < DEVICE_INFO_MAX_AGE:
+                reused.add(mac)
+                self._reuse_device_info(dev, known)
+        self._query_device_info(devices, deadline)
+        for mac, dev in devices.items():
+            known = cache.get(mac)
+            if dev.get("firmware_ver"):
+                cache[mac] = {
+                    "at": known["at"] if mac in reused else now,
+                    "firmware_ver": dev["firmware_ver"],
+                    "model": dev.get("model") or (known or {}).get("model", ""),
+                }
+            if known:
+                self._reuse_device_info(dev, known)
+
+    @staticmethod
+    def _reuse_device_info(dev: dict, known: dict) -> None:
+        for key in ("model", "firmware_ver"):
+            if not dev.get(key) and known.get(key):
+                dev[key] = known[key]
+
+    def _query_device_info(self, devices: dict, deadline: float | None = None):
         for mac in list(devices.keys()):
             # Firmware/model rarely change and the queries are slow (and time
             # out on adapters that don't answer). Try each adapter only once
             # per session instead of every poll.
             dev = devices[mac]
-            cache = getattr(self, "_device_info_cache", None)
-            if cache is None:
-                cache = self._device_info_cache = {}
-            cached = cache.get(mac, {})
-            for key in ("model", "firmware_ver"):
-                if not dev.get(key) and cached.get(key):
-                    dev[key] = cached[key]
             if uses_1220e_checks(mac) and self._mac_chipset(mac) != "broadcom":
                 if (dev.get("_local_responder") or dev.get("same_network") is True
                         or (dev.get("tx_rate") or 0) > 0 or (dev.get("rx_rate") or 0) > 0):
                     identify(self, mac, dev, deadline)
                 continue
-            if mac in self._info_attempted and devices[mac].get("firmware_ver"):
+            if (mac in self._info_attempted and dev.get("firmware_ver")
+                    and (dev.get("model")
+                         or self._mac_chipset(mac) != "broadcom")):
                 continue
             if not self._budget_left(deadline):
                 # Not marked attempted: the next poll retries (#9 M5).
@@ -762,8 +795,3 @@ class DiscoveryMixin:
                                 # Let FritzMixin recognise AVM "Custom" firmware
                                 # (e.g. "...-CS") on AVM OUIs we don't list.
                                 self.note_firmware(mac, ver)
-
-            cached = cache.setdefault(mac, {})
-            for key in ("model", "firmware_ver"):
-                if devices[mac].get(key):
-                    cached[key] = devices[mac][key]

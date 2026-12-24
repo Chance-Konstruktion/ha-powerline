@@ -293,3 +293,51 @@ def test_consumer_correlation_does_not_round_a_drop_up_over_the_threshold():
         rates.extend((start + 7200 + i * 120, 705.0) for i in range(6))
 
     assert correlate_power_and_rate(power, rates) is None
+
+
+def _info_poll(hp, mac, replies):
+    """One poll on a fresh dict; returns the device and the number of requests."""
+    queue = list(replies)
+    calls = []
+
+    def send_recv(*args, **kwargs):
+        calls.append(args)
+        return queue.pop(0) if queue else []
+
+    hp._send_recv = send_recv
+    devices = {mac: hp._new_dev(mac)}
+    hp._fetch_device_info(devices)
+    return devices[mac], len(calls)
+
+
+def _info_hp(mac):
+    hp = _MODULE.HomeplugAV("eth0")
+    hp._sock_mx = object()
+    hp._sock_hpav = object()
+    hp._mark_chipset(mac, "broadcom")
+    return hp
+
+
+def test_firmware_update_is_noticed_without_a_restart():
+    mac = "B0:19:21:F5:DB:A7"
+    hp = _info_hp(mac)
+    old = [[(0xA05D, mac, _param_reply(b"TL-PA9020"))], [(0xA05D, mac, _param_reply(b"1.2.3"))]]
+    new = [[(0xA05D, mac, _param_reply(b"TL-PA9020"))], [(0xA05D, mac, _param_reply(b"1.2.4"))]]
+    assert _info_poll(hp, mac, old)[0]["firmware_ver"] == "1.2.3"
+    hp._device_info_cache[mac]["at"] -= 3601
+    # Silent when asked again: the last known values stay visible.
+    dev, calls = _info_poll(hp, mac, [])
+    assert (dev["model"], dev["firmware_ver"]) == ("TL-PA9020", "1.2.3")
+    assert calls > 0
+    # Still due, so the next poll asks again and gets the new version.
+    assert _info_poll(hp, mac, new)[0]["firmware_ver"] == "1.2.4"
+    assert _info_poll(hp, mac, [])[1] == 0
+
+
+def test_lost_model_answer_is_asked_for_again():
+    mac = "B0:19:21:F5:DB:A7"
+    hp = _info_hp(mac)
+    dev, _ = _info_poll(hp, mac, [[], [(0xA05D, mac, _param_reply(b"1.2.3"))]])
+    assert (dev["model"], dev["firmware_ver"]) == ("", "1.2.3")
+    dev, _ = _info_poll(hp, mac, [[(0xA05D, mac, _param_reply(b"TL-PA9020"))]])
+    assert (dev["model"], dev["firmware_ver"]) == ("TL-PA9020", "1.2.3")
