@@ -190,10 +190,8 @@ Bytes build_mx_frame(const Mac &dst, const Mac &src, uint16_t mmtype, uint8_t se
 // ===========================================================================
 
 int decode_phy_rate(uint16_t raw) {
-  // Bit 11 marks a rated PLC capability, not a measured link rate -> 0.
-  if (raw & 0x0800)
-    return 0;
-  return raw & 0x0FFF;
+  // Bits 11-15 are flags, the rate is the low 11 bits (parsers.py).
+  return raw & 0x07FF;
 }
 
 std::vector<Station> parse_discover_cnf(const uint8_t *d, size_t n) {

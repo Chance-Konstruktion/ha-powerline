@@ -343,6 +343,18 @@ def fallback_qca_stats():
     s.save()
 
 
+def phy_rate_flag():
+    s = Scenario("phy_rate_flag", "NW_STATS peer records with bit 11 set: rate is the low 11 bits")
+    s.on(0x88E1, 0x0014, "bcast")
+    s.reply(BA, 0x88E1, discover_cnf((BB, True)))
+    s.on(0x8912, 0xA02C, BA)
+    s.reply(BA, 0x8912, mx_body(0xA02D, stats((BA, 0x683C, 0x682C), (BB, 0x683C, 0x682C))))
+    s.on(0x8912, 0xA02C, BB)
+    s.reply(BB, 0x8912, mx_body(0xA02D, stats((BB, 0x683C, 0x682C), (BA, 0x68F4, 0x40F4))))
+    s.raw("call discover 2")
+    s.save()
+
+
 def empty():
     s = Scenario("empty", "nothing answers")
     s.raw("call discover 1")
@@ -378,6 +390,6 @@ if __name__ == "__main__":
     for fn in (broadcom_two, passive_6046, passive_6046_keeps_queried, qca_and_silent, qca_pure,
                qca_av1300_variants, mixed, fallback_linkstats,
                fallback_nwinfo, broadcom_neighbour, fallback_qca_stats, empty,
-               short_station_list, odd_strings):
+               short_station_list, odd_strings, phy_rate_flag):
         fn()
     print("written to", OUT)

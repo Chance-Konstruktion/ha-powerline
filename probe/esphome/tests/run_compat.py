@@ -11,6 +11,7 @@ through (a) the integration's own Python ``homeplug`` package behind
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -29,11 +30,15 @@ def main() -> int:
     subprocess.run([sys.executable, str(HERE / "make_scenarios.py")], check=True, stdout=subprocess.DEVNULL)
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / "host_test"
-        subprocess.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-O1", f"-I{COMP}", str(HERE / "host_test.cpp"),
+        subprocess.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-O1", "-g",
+                        "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                        "-fno-omit-frame-pointer", f"-I{COMP}", str(HERE / "host_test.cpp"),
                         str(COMP / "homeplug.cpp"), "-o", str(exe)], check=True)
         failed = 0
+        asan_env = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0"}
         for scenario in sorted((HERE / "scenarios").glob("*.txt")):
-            cpp = subprocess.run([str(exe), str(scenario)], capture_output=True, text=True, check=True)
+            cpp = subprocess.run([str(exe), str(scenario)], capture_output=True, text=True, check=True,
+                                 env=asan_env)
             py = subprocess.run([sys.executable, "-I", str(HERE / "ref_python.py"), str(scenario)],
                                 capture_output=True, text=True)
             if py.returncode != 0:
