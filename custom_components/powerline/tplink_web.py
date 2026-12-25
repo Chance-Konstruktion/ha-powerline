@@ -411,7 +411,8 @@ STEP_SU_REBOOT = "reboot request (admin/reboot.json)"
 STEP_SU_LOGOUT = "logout (admin/logout.htm)"
 
 # The login page of this web interface contains this call; the WPA4220 page
-# does not.
+# does not. TL-WPA8631P(EU) V4 260120 keeps the API but serves a new start page
+# that only loads scripts -- there ``_su_answers`` asks the API itself.
 SU_LOGIN_MARKER = "login?form=auth"
 
 # Answers the legacy key request gets from a web server that does not know it.
@@ -428,7 +429,8 @@ _DIGITS = "0123456789"
 
 def _try_su(host: str, timeout: float, err: WebError) -> bool:
     """True when the legacy key request failed because the unit speaks the
-    encrypted web interface instead (checked on its login page)."""
+    encrypted web interface instead (checked on its login page, or by asking
+    that interface for its public key)."""
     if err.stage != STAGE_HTTP or err.status not in _SU_FALLBACK_STATUS:
         return False
     if not err.detail.startswith(STEP_TOKEN):
@@ -439,7 +441,22 @@ def _try_su(host: str, timeout: float, err: WebError) -> bool:
         )
     except WebError:
         return False
-    return status == 200 and SU_LOGIN_MARKER in body.decode("utf-8", errors="replace")
+    if status == 200 and SU_LOGIN_MARKER in body.decode("utf-8", errors="replace"):
+        return True
+    return _su_answers(host, timeout)
+
+
+def _su_answers(host: str, timeout: float) -> bool:
+    """True when the unit hands out the encrypted interface's password key.
+
+    A plain read without the password; any other answer means "not this one".
+    """
+    try:
+        data = SuSession(host, timeout).read_plain("/login?form=keys", STEP_SU_KEYS)
+        n_hex, e_hex = _su_key(data.get("password"), STEP_SU_KEYS)
+        return int(n_hex, 16) > 0 and int(e_hex, 16) > 0
+    except (WebError, ValueError):
+        return False
 
 
 def _su_text_bytes(text: str) -> list[int]:
@@ -859,6 +876,7 @@ def probe(host: str, timeout: float = DEFAULT_TIMEOUT) -> str:
          {**page_headers, "Referer": referer.rstrip("/")}),
         ("GET with Referer", "GET", {**base, "Referer": referer}),
     )
+    no_legacy = False
     for label, method, headers in variants:
         out.append(f"{method} /?code=7&asyn=1 ({label})")
         try:
@@ -868,11 +886,12 @@ def probe(host: str, timeout: float = DEFAULT_TIMEOUT) -> str:
         except WebError as err:
             out.append(f"  failed: {err.stage} {err.detail}")
             continue
+        no_legacy = no_legacy or (method == "POST" and status in _SU_FALLBACK_STATUS)
         out.append(f"  HTTP {status} {reason}, {_reply_shape(body, status)}")
         out.extend(_header_lines(r_headers, host))
 
     # 3. the encrypted web interface (#125): its unencrypted read requests
-    if su_page:
+    if su_page or no_legacy:
         for form in ("keys", "check_factory_default", "auth"):
             out.append(f"POST /login?form={form} (operation=read)")
             try:

@@ -12,6 +12,9 @@ All notable changes to **Powerline Network** (ha-powerline) are documented here.
   die ESPHome-Sonde.
 
 ### Fixed
+- **Neustart über die Weboberfläche beim TL-WPA8631P V4 mit Firmware 260120.** Diese Firmware
+  hat eine neue Startseite, an der die Integration den verschlüsselten Anmeldeweg nicht mehr
+  erkannte. Anmeldung und Neustart endeten mit „HTTP 501“. Jetzt fragt sie den Adapter selbst.
 - **Topologie-Karte: Anordnen geht nicht mehr verloren.** Wer mehrere Adapter zügig nacheinander
   verschob, dem riss die Meldung „Anordnung gespeichert“ den nächsten Adapter aus der Hand,
   und seine Position wurde nicht gespeichert.
