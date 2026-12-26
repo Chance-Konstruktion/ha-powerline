@@ -32,6 +32,15 @@ LOGIN_PAGE = (
 )
 
 
+# TL-WPA8631P(EU) V4 260120: the start page only loads scripts, the marker is
+# in none of the files the page names. Shortened from the original.
+NEW_START_PAGE = (
+    '<!DOCTYPE html><html lang="en-US"><head><title>Opening...</title>'
+    '<script type="module" crossorigin src="./js/index-CtgRBW6o.js"></script>'
+    '</head><body><div id="app"></div></body></html>'
+)
+
+
 def _keypair():
     key = rsa.generate_private_key(public_exponent=65537, key_size=1024)
     nums = key.private_numbers()
@@ -62,7 +71,8 @@ class FakeSu:
     """Answers like the TL-WPA8631P v4 web interface."""
 
     def __init__(self, password=PASSWORD, is_default=False, page=LOGIN_PAGE,
-                 reboot_ok=True, busy=False):
+                 reboot_ok=True, busy=False, keys=None):
+        self.keys = keys  # fixed (status, body) for form=keys
         self.busy = busy  # another browser session is logged in
         self.password = password
         self.is_default = is_default
@@ -123,6 +133,8 @@ class FakeSu:
     def answer(self, path, form):
         if path.startswith("/?code="):
             return 501, "No RPM for this combination of URL and method", None
+        if path == "/login?form=keys" and self.keys is not None:
+            return *self.keys, None
         if path == "/login?form=keys":
             assert form == {"operation": "read"}
             return self._plain({"password": [PW_KEY["nn"], PW_KEY["ee"]]})
@@ -261,14 +273,49 @@ def test_refused_reboot_is_an_error():
         fake.close()
 
 
-def test_501_without_the_encrypted_login_page_stays_an_http_error():
-    fake = FakeSu(page="<html><title>something else</title></html>")
+def test_new_start_page_without_marker_still_logs_in_and_reboots():
+    fake = FakeSu(page=NEW_START_PAGE)
+    try:
+        assert web.SU_LOGIN_MARKER not in NEW_START_PAGE
+        web.reboot(fake.host, PASSWORD, timeout=2)
+        assert fake.reboots == 1
+        web.check_login(fake.host, PASSWORD, timeout=2)
+        assert fake.reboots == 1 and fake.logouts == 1
+    finally:
+        fake.close()
+
+
+def test_new_start_page_wrong_password_is_a_login_error():
+    fake = FakeSu(page=NEW_START_PAGE)
+    try:
+        with pytest.raises(web.WebError) as err:
+            web.reboot(fake.host, "falsch", timeout=2)
+        assert err.value.stage == web.STAGE_LOGIN
+        assert fake.reboots == 0
+    finally:
+        fake.close()
+
+
+@pytest.mark.parametrize("keys", [
+    (404, "{}"),
+    (200, "<html>login</html>"),
+    (200, "[]"),
+    (200, json.dumps({"success": False})),
+    (200, json.dumps({"success": True, "data": {}})),
+    (200, json.dumps({"success": True, "data": {"password": ["", ""]}})),
+    (200, json.dumps({"success": True, "data": {"password": ["xyz", "10001"]}})),
+    (200, json.dumps({"success": True, "data": {"password": ["0", "10001"]}})),
+])
+def test_501_without_the_encrypted_interface_stays_an_http_error(keys):
+    fake = FakeSu(page="<html><title>something else</title></html>", keys=keys)
     try:
         with pytest.raises(web.WebError) as err:
             web.check_login(fake.host, PASSWORD, timeout=2)
         assert err.value.stage == web.STAGE_HTTP
         assert err.value.status == 501
-        assert _posts(fake) == ["/?code=7&asyn=1"]
+        # one question for the public key, never the password
+        assert _posts(fake) == ["/?code=7&asyn=1", "/login?form=keys"]
+        assert not any(PASSWORD in body for body in fake.bodies)
     finally:
         fake.close()
 
@@ -328,3 +375,13 @@ def test_probe_reports_the_encrypted_interface_without_key_values(su):
     assert PW_KEY["nn"] not in report and SIGN_KEY["nn"] not in report
     assert str(SEQ) not in report
     assert su.reboots == 0 and "/login?form=login" not in _posts(su)
+
+def test_probe_asks_the_encrypted_interface_behind_the_new_start_page():
+    fake = FakeSu(page=NEW_START_PAGE)
+    try:
+        report = web.probe(fake.host, timeout=2)
+        assert "JSON {success: True, data: {password: [text(256), text(5)]}}" in report
+        assert PW_KEY["nn"] not in report
+        assert fake.reboots == 0 and "/login?form=login" not in _posts(fake)
+    finally:
+        fake.close()
