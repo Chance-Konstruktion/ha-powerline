@@ -836,7 +836,7 @@ def test_1220e_set_led_on_writes_zero_bytes(monkeypatch):
     before = _image1220(False)
     written = bytearray()
 
-    def respond(sock, frame, timeout, expected_src, stop_on, record):
+    def respond(sock, frame, timeout, expected_src, stop_on, record, **_kwargs):
         request = frame[20:]
         op = request[5]
         if op == 0:

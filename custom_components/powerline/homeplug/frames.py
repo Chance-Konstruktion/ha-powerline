@@ -121,6 +121,14 @@ def build_mx_frame(dst: bytes, src: bytes, mmtype: int, seq: int = 1,
     return frame.ljust(ETH_MIN, b"\x00")
 
 
+def mx_echoes(request: bytes):
+    """For _send_recv: does a MEDIAXTREAM confirmation answer this request?
+
+    The captured TL-PA7017 V4 copies the SeqNum byte into its confirmation.
+    """
+    return lambda data: data[22:23] == request[22:23]
+
+
 def build_mx_set_param(dst: bytes, src: bytes, param_id: int, value: bytes,
                        octets_per_element: int = 1, seq: int = 1,
                        version: int = 0x02) -> bytes:
@@ -149,4 +157,5 @@ __all__ = [
     "get_iface_mac",
     "mac_to_bytes",
     "mac_to_str",
+    "mx_echoes",
 ]

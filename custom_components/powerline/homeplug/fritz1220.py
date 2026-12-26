@@ -51,14 +51,34 @@ def led_state(pib: bytes, mac: str) -> bool | None:
     return None
 
 
-def _exchange(hp, mac, op, body, timeout=1.0):
-    """Match the unicast MMV 0 reply. Only silence permits a close retry."""
+def _exchange(hp, mac, op, body, timeout=1.0, echo=b""):
+    """Match the unicast MMV 0 reply. Only silence permits a close retry.
+
+    echo is what the reply body must start with to answer this request. A
+    well-formed reply to an earlier one is skipped (#35).
+    """
     dst = mac_to_bytes(mac)
     request = bytes(4) + struct.pack("<BHH", 1, op, len(body) + 4) + body
     frame = build_qca_mod_frame(dst, hp._src_mac, request)
+
+    def answers(data):
+        header = hp._src_mac + dst + b"\x88\xe1\x00\xb1\xa0\x00\xb0\x52"
+        if not data.startswith(header) or len(data) < 33:
+            return True  # malformed (the reject status): let the loop report it
+        p = data[20:]
+        if p[:4] != bytes(4) or p[8] != 1 or p[10] != 0:
+            return True  # an error status is the answer, not an old reply
+        if p[9] != op:
+            return False
+        size = struct.unpack_from("<H", p, 11)[0]
+        if size < 4 or len(p) < size + 9:
+            return True  # malformed length: let the loop report it
+        return p[13:9 + size].startswith(echo)
+
     for kind, src, data in hp._send_recv(
         hp._sock_hpav, frame, timeout, expected_src=mac,
         stop_on=frozenset((VS_MOD_OP_CNF,)), record=False,
+        match=answers, strict=True,
     ):
         if kind != VS_MOD_OP_CNF or src.upper() != mac.upper():
             continue
@@ -81,8 +101,8 @@ def _read(hp, mac):
     for offset in range(0, PIB_SIZE, QCA_PIB_CHUNK):
         length = min(QCA_PIB_CHUNK, PIB_SIZE - offset)
         body = bytes(4) + _MODULE + struct.pack("<HI", QCA_PIB_CHUNK, offset)
-        reply = _exchange(hp, mac, _READ, body)
         expected = bytes(4) + _MODULE + struct.pack("<HI", length, offset)
+        reply = _exchange(hp, mac, _READ, body, echo=expected)
         if not reply or reply[:14] != expected or len(reply) != 14 + length:
             raise ValueError("incomplete or mismatched PIB read")
         image.extend(reply[14:])
@@ -99,16 +119,17 @@ def _write(hp, mac, pib):
     session = secrets.token_bytes(4)
     prefix = bytes(4) + session
     body = prefix + b"\x01" + _MODULE + struct.pack("<I", len(pib)) + qca_pib_checksum(pib)
-    if _exchange(hp, mac, _OPEN, body) != prefix + b"\x01" + bytes(4):
+    if _exchange(hp, mac, _OPEN, body, echo=prefix) != prefix + b"\x01" + bytes(4):
         return False
     for offset in range(0, len(pib), QCA_PIB_CHUNK):
         chunk = pib[offset:offset + QCA_PIB_CHUNK]
         header = prefix + b"\0" + _MODULE + struct.pack("<HI", len(chunk), offset)
-        if _exchange(hp, mac, _DATA, header + chunk) != header:
+        if _exchange(hp, mac, _DATA, header + chunk, echo=header) != header:
             return False
     # The app repeats only the same close while the device applies the image.
     for _ in range(8):
-        reply = _exchange(hp, mac, _CLOSE, prefix + bytes(24), timeout=0.3)
+        reply = _exchange(hp, mac, _CLOSE, prefix + bytes(24), timeout=0.3,
+                          echo=prefix)
         if reply is not None:
             return reply == prefix + bytes(4) + b"\x01" + bytes(4)
     return False

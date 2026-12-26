@@ -40,9 +40,15 @@ class QcaPibMixin:
         struct.pack_into("<H", hdr, 17, clen)
         struct.pack_into("<H", hdr, 19, offset)
         frame = build_qca_mod_frame(dst, self._src_mac, bytes(hdr))
+
+        # Only the offset ties a read confirmation to its chunk.
+        def answers(data: bytes) -> bool:
+            pl = data[ETH_HDR + 6:]            # after MMV+MMTYPE+OUI
+            return len(pl) >= 27 and struct.unpack_from("<I", pl, 23)[0] == offset
+
         for mmtype, src, data in self._send_recv(
                 self._sock_hpav, frame, 2.0, expected_src=mac,
-                stop_on=frozenset((VS_MOD_OP_CNF,))):
+                stop_on=frozenset((VS_MOD_OP_CNF,)), match=answers, strict=True):
             if mmtype != VS_MOD_OP_CNF:
                 continue
             pl = data[ETH_HDR + 6:]            # after MMV+MMTYPE+OUI
@@ -94,9 +100,20 @@ class QcaPibMixin:
     def _qca_mod_send(self, dst: bytes, mac: str, payload: bytes) -> bytes | None:
         """Send a module-op frame; return the 0xA0B1 response payload or None."""
         frame = build_qca_mod_frame(dst, self._src_mac, payload)
+        # The confirmation repeats the op and the token, for a data chunk also
+        # its length and offset.
+        op = payload[5]
+        echo = payload[9:28] if op == 0x11 else payload[9:17]
+
+        def answers(data: bytes) -> bool:
+            pl = data[ETH_HDR + 6:]            # after MMV+MMTYPE+OUI
+            if pl[8:9] != b"\x01":             # bare status, nothing to compare
+                return True
+            return pl[9:10] == bytes((op,)) and pl[13:13 + len(echo)] == echo
+
         for mmtype, src, data in self._send_recv(
                 self._sock_hpav, frame, 2.0, expected_src=mac,
-                stop_on=frozenset((VS_MOD_OP_CNF,))):
+                stop_on=frozenset((VS_MOD_OP_CNF,)), match=answers):
             if mmtype == VS_MOD_OP_CNF:
                 return data[ETH_HDR + 6:]            # payload after MMV+MMTYPE+OUI
         return None

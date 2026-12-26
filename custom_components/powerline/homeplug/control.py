@@ -35,6 +35,7 @@ from .frames import (
     build_mx_set_param,
     build_qca_vs0_frame,
     mac_to_bytes,
+    mx_echoes,
 )
 from .parsers import qca_pib_set_byte
 
@@ -125,6 +126,7 @@ class ControlMixin:
         """Set LED on INT6x00/INT7400 adapters via VS_SET_LED_BEHAVIOR (#122)."""
         frame = build_qca_vs0_frame(mac_to_bytes(mac), self._src_mac,
                                     VS_SET_LED_BEHAVIOR, INT_LED_BEHAVIOR[on])
+        self._drop_waiting(self._sock_hpav)
         for mmtype, _src, data in self._send_recv(
                 self._sock_hpav, frame, 2.0, expected_src=mac,
                 stop_on=frozenset((VS_SET_LED_BEHAVIOR_CNF,))):
@@ -147,7 +149,8 @@ class ControlMixin:
                                 self._LED_AUX_VALUE[on], octets_per_element=2,
                                 seq=self._next_seq())
         resp1 = self._send_recv(self._sock_mx, f1, 2.0, expected_src=mac,
-                                stop_on=_MX_ACTION_DONE)
+                                stop_on=_MX_ACTION_DONE,
+                                match=mx_echoes(f1))
         # No reply at all to the first write means this adapter does not speak
         # MEDIAXTREAM (e.g. a Qualcomm AV500). Bail out now instead of running
         # the remaining writes + Apply into their full timeouts.
@@ -161,13 +164,15 @@ class ControlMixin:
                                 self._LED_OPTS_VALUE[on], octets_per_element=4,
                                 seq=self._next_seq())
         resp2 = self._send_recv(self._sock_mx, f2, 2.0, expected_src=mac,
-                                stop_on=_MX_ACTION_DONE)
+                                stop_on=_MX_ACTION_DONE,
+                                match=mx_echoes(f2))
         opts_ok = any(m in _MX_ACTION_OK for m, _, _ in resp2)
 
         # 3) Apply / commit (0xA020) -> 0xA021.
         f3 = build_mx_frame(dst, self._src_mac, MX_APPLY_REQ, seq=self._next_seq())
         resp3 = self._send_recv(self._sock_mx, f3, 2.0, expected_src=mac,
-                                stop_on=_MX_APPLY_OK)
+                                stop_on=_MX_APPLY_OK,
+                                match=mx_echoes(f3))
         apply_ok = any(m == MX_APPLY_CNF for m, _, _ in resp3)
 
         # Apply is confirmed even if there was nothing to apply.
@@ -206,7 +211,8 @@ class ControlMixin:
                                 struct.pack("<H", value), octets_per_element=2,
                                 seq=self._next_seq())
         resp1 = self._send_recv(self._sock_mx, f1, 2.0, expected_src=mac,
-                                stop_on=_MX_ACTION_DONE)
+                                stop_on=_MX_ACTION_DONE,
+                                match=mx_echoes(f1))
         set_ok = any(m in _MX_ACTION_OK for m, _, _ in resp1)
         # No reply -> not a MEDIAXTREAM (Broadcom) adapter; don't run the rest.
         if not resp1:
@@ -219,11 +225,13 @@ class ControlMixin:
                                       b"\x00", octets_per_element=1,
                                       seq=self._next_seq())
             self._send_recv(self._sock_mx, faux, 2.0, expected_src=mac,
-                            stop_on=_MX_ACTION_DONE)
+                            stop_on=_MX_ACTION_DONE,
+                            match=mx_echoes(faux))
 
         f2 = build_mx_frame(dst, self._src_mac, MX_APPLY_REQ, seq=self._next_seq())
         resp2 = self._send_recv(self._sock_mx, f2, 2.0, expected_src=mac,
-                                stop_on=_MX_APPLY_OK)
+                                stop_on=_MX_APPLY_OK,
+                                match=mx_echoes(f2))
         apply_ok = any(m == MX_APPLY_CNF for m, _, _ in resp2)
 
         if self._mx_rejected(mac, f"Power saving {'ON' if on else 'OFF'}", resp1):
@@ -312,9 +320,15 @@ class ControlMixin:
                         return True
                     return False
                 if self._set_led_qualcomm(mac, on):
+                    self._led_via_pib.add(mac_key)
                     self._led_success_macs.add(mac.upper())
                     self._mark_chipset(mac, "qualcomm")
                     return True
+                # Where the PIB already switched the LED or refused the write,
+                # that is the real answer. The virtual QCA7420 confirms the
+                # older MME below without switching anything (#35).
+                if mac_key in self._led_via_pib or mac_key in self._write_rejected:
+                    return False
                 # Older INT6x00/INT7400 (Netgear XAV500x) have no module-op PIB
                 # path; they take the LED behaviour MME instead.
                 if self._set_led_int6x00(mac, on):
@@ -348,6 +362,7 @@ class ControlMixin:
                 return False
             dst = mac_to_bytes(mac)
             frame = build_qca_vs0_frame(dst, self._src_mac, VS_RS_DEV_REQ)
+            self._drop_waiting(self._sock_hpav)
             resp = self._send_recv(self._sock_hpav, frame, 2.0,
                                    expected_src=mac,
                                    stop_on=frozenset((VS_RS_DEV_CNF,)))
@@ -438,7 +453,8 @@ class ControlMixin:
                                    bytes(buf), octets_per_element=1,
                                    seq=self._next_seq())
         resp = self._send_recv(self._sock_mx, frame, 2.5, expected_src=mac,
-                               stop_on=_MX_ACTION_DONE)
+                               stop_on=_MX_ACTION_DONE,
+                               match=mx_echoes(frame))
         if any(m in _MX_ACTION_OK for m, _, _ in resp):
             _LOGGER.info("QoS priority set to '%s' for %s", priority, mac)
             return True
