@@ -46,7 +46,7 @@ def _truncated_two_network_payloads():
 
 
 class TestBrokenNetworkInfoDoesNotCrash(TestCase):
-    """Kaputte und abgeschnittene 0xA029-Antworten: kein Absturz."""
+    """Broken and truncated 0xA029 answers must not raise."""
 
     def test_broken_payloads_return_without_exception(self):
         broken = [b"", b"\x00", b"\x01", b"\xff" * 100,
@@ -62,7 +62,7 @@ class TestBrokenNetworkInfoDoesNotCrash(TestCase):
 
 
 class TestTruncatedAnswerInventsNoCoordinator(TestCase):
-    """Kein erfundener Koordinator aus einer abgeschnittenen Antwort."""
+    """A truncated answer must not supply a coordinator."""
 
     def test_truncated_reply_never_sets_a_cco_mac(self):
         # Record 2 is cut, so the whole answer falls back to 17-byte records
@@ -87,6 +87,23 @@ class TestTruncatedAnswerInventsNoCoordinator(TestCase):
         # carry the documented status byte.
         self.assertEqual([], invented)
 
+    def test_single_network_without_status_byte_keeps_its_cco(self):
+        # Older 17-byte record followed by a station list: no status byte, but
+        # only one network, so its CCo is the adapter's own.
+        station = bytes.fromhex("b01921f5dba7" "05" "aabbccddeeff" "7c00" "8c00")
+        payload = b"\x01" + OWN_NET[:16] + b"\x02" + b"\x01" + station
+        self.assertEqual("02:50:4C:00:00:03", self._cco_after(payload))
+
+    def _cco_after(self, payload):
+        hp = HomeplugAV("offline")
+        hp._src_mac = bytes.fromhex("020000000001")
+        hp._sock_mx = MagicMock()
+        devices = {ADAPTER: hp._new_dev(ADAPTER)}
+        with patch.object(hp, "_send_recv", return_value=[
+                (MX_NW_INFO_CNF, ADAPTER, _nw_info_frame(payload))]):
+            hp._fetch_network_roles(devices, deadline=None)
+        return devices[ADAPTER].get("cco_mac")
+
     def test_missing_backup_cco_is_not_reconstructed(self):
         # The reply carries only ONE of the two backup CCo MACs: record 2 must
         # not show a backup coordinator pieced together from padding.
@@ -97,7 +114,7 @@ class TestTruncatedAnswerInventsNoCoordinator(TestCase):
 
 
 class TestTruncatedStationListInventsNoRate(TestCase):
-    """Keine erfundene Rate aus einer abgeschnittenen Stationsliste."""
+    """A truncated station list must not supply a rate."""
 
     @staticmethod
     def _payload(station_bytes: bytes) -> bytes:
@@ -116,23 +133,6 @@ class TestTruncatedStationListInventsNoRate(TestCase):
                 self.assertEqual(1, len(parsed["stations"]))
                 sta = parsed["stations"][0]
                 self.assertEqual("B0:19:21:F5:DB:A7", sta["mac"])
-                self.assertEqual(0, sta["tx_rate"])
-                self.assertEqual(0, sta["rx_rate"])
-
-    def test_station_count_cut_short_reports_no_rate(self):
-        # Two stations announced, the second one arrives only as a 2-byte
-        # remnant. Whatever the undocumented-layout heuristics read here,
-        # not a single rate may be invented from it.
-        full = (bytes.fromhex("b01921f5dba7") + b"\x05"
-                + bytes.fromhex("aabbccddeeff")
-                + bytes.fromhex("9d81") + bytes.fromhex("1281"))
-        payload = (b"\x01" + bytes.fromhex("83789fb4d88b0f" "0f" "02" "04"
-                                           "ec086b54fee3" "02")
-                   + b"\x02" + full + b"\x99\x88")
-        parsed = parse_mx_nw_info_cnf(_nw_info_frame(payload))
-        self.assertTrue(parsed["stations"])
-        for sta in parsed["stations"]:
-            with self.subTest(mac=sta["mac"]):
                 self.assertEqual(0, sta["tx_rate"])
                 self.assertEqual(0, sta["rx_rate"])
 

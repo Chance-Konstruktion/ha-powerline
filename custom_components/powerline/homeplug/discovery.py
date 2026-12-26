@@ -686,13 +686,15 @@ class DiscoveryMixin:
                 if mmtype != MX_NW_INFO_CNF:
                     continue
                 info = parse_mx_nw_info_cnf(data)
+                # Without the documented status byte only a single announced
+                # network is certainly the adapter's own (its CCo sits at the
+                # same offset in both layouts). With several, a cut answer
+                # would supply a neighbour's or a misaligned MAC (#34).
+                single = info.get("num_networks") == 1
                 for nw in info.get("networks", []):
-                    if nw.get("status") != 0:
-                        continue  # not joined: a neighbour's network in range,
-                        # or a record without the documented status byte. Only
-                        # status 0 names the adapter's own CCo; a record read
-                        # from an undocumented (e.g. truncated) layout must not
-                        # supply one either (#34).
+                    status = nw.get("status")
+                    if status or (status is None and not single):
+                        continue  # not joined: a neighbour's network in range
                     cco = (nw.get("cco_mac") or "").upper()
                     if cco and cco != "00:00:00:00:00:00":
                         self._cco_by_mac[src.upper()] = cco
