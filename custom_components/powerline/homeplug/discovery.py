@@ -687,8 +687,12 @@ class DiscoveryMixin:
                     continue
                 info = parse_mx_nw_info_cnf(data)
                 for nw in info.get("networks", []):
-                    if nw.get("status"):
-                        continue  # not joined: a neighbour's network in range
+                    if nw.get("status") != 0:
+                        continue  # not joined: a neighbour's network in range,
+                        # or a record without the documented status byte. Only
+                        # status 0 names the adapter's own CCo; a record read
+                        # from an undocumented (e.g. truncated) layout must not
+                        # supply one either (#34).
                     cco = (nw.get("cco_mac") or "").upper()
                     if cco and cco != "00:00:00:00:00:00":
                         self._cco_by_mac[src.upper()] = cco
