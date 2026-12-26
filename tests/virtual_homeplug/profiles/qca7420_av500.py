@@ -21,6 +21,8 @@ from custom_components.powerline.homeplug.const import (
     VS_MOD_OP_REQ,
     VS_NW_INFO_CNF,
     VS_NW_INFO_REQ,
+    VS_SET_LED_BEHAVIOR_CNF,
+    VS_SET_LED_BEHAVIOR,
     VS_SW_VER_CNF,
     VS_SW_VER_REQ,
 )
@@ -53,6 +55,8 @@ class Qca7420Av500(AdapterProfile):
         self.write_token: bytes | None = None
         self.write_checksum: bytes | None = None
         self.reject_next_write = False
+        # Erst ab diesem Offset gar nicht mehr antworten (Lesestörung für #35).
+        self.fail_pib_read_from: int | None = None
 
     def handle(self, ethertype: int, frame: bytes) -> list[bytes]:
         if not self.accepts(frame) or ethertype != ETHERTYPE_HPAV:
@@ -82,10 +86,23 @@ class Qca7420Av500(AdapterProfile):
             payload = b"\x00\x00" + bytes((len(version),)) + version
             return [build_qca_frame(dst, self.mac_bytes, VS_SW_VER_CNF, payload)]
 
+        if mmtype == VS_SET_LED_BEHAVIOR:
+            # Alte INT6x00-MMEs beantwortet auch die QCA7420-Firmware mit
+            # Status 0 (#35), ohne die LED-Tabelle zu veraendern.
+            return [build_qca_vs0_frame(dst, self.mac_bytes,
+                                        VS_SET_LED_BEHAVIOR_CNF, b"\x00")]
+
         if mmtype == VS_MOD_OP_REQ:
             return self._module_operation(dst, request)
 
         return []
+
+    def _confirm(self, dst: bytes, op: int, body: bytes,
+                 status: bytes = b"\x00") -> bytes:
+        """Bestaetigung in der aufgezeichneten Form: Status, Kopf, Echo."""
+        payload = status.ljust(8, b"\x00") + struct.pack(
+            "<BBBH", 1, op, 0, len(body) + 4) + body
+        return build_qca_vs0_frame(dst, self.mac_bytes, VS_MOD_OP_CNF, payload)
 
     def _module_operation(self, dst: bytes, request: bytes) -> list[bytes]:
         if len(request) < 6:
@@ -98,6 +115,8 @@ class Qca7420Av500(AdapterProfile):
             size = struct.unpack_from("<H", request, 17)[0]
             offset = struct.unpack_from("<H", request, 19)[0]
             if size <= 0 or offset + size > len(self.pib):
+                return []
+            if self.fail_pib_read_from is not None and offset >= self.fail_pib_read_from:
                 return []
             payload = bytearray(27 + size)
             struct.pack_into("<I", payload, 23, offset)
@@ -114,7 +133,8 @@ class Qca7420Av500(AdapterProfile):
             self.write_checksum = request[26:30]
             self.staged = bytearray(size)
             self.staged_written = set()
-            return [build_qca_vs0_frame(dst, self.mac_bytes, VS_MOD_OP_CNF, b"\x00\x00\x00")]
+            # Echo wie in den Mitschnitten: 8-Byte-Marke plus Kennungs-Byte.
+            return [self._confirm(dst, 0x10, request[9:17] + b"\x01")]
 
         if operation == b"\x01\x11":  # write data
             if self.staged is None or len(request) < 28:
@@ -128,7 +148,8 @@ class Qca7420Av500(AdapterProfile):
                 return []
             self.staged[offset:offset + size] = chunk
             self.staged_written.update(range(offset, offset + size))
-            return [build_qca_vs0_frame(dst, self.mac_bytes, VS_MOD_OP_CNF, b"\x00\x00\x00")]
+            # Echo: Antragskopf ab Byte 9 samt Laenge und Offset (19 Byte).
+            return [self._confirm(dst, 0x11, request[9:28])]
 
         if operation == b"\x01\x12":  # write close/apply
             if self.staged is None or request[13:15] != self.write_token:
@@ -138,16 +159,19 @@ class Qca7420Av500(AdapterProfile):
                 self.write_checksum is not None
                 and qca_pib_checksum(bytes(self.staged)) == self.write_checksum
             )
+            marke = request[9:17]
+            fertig = marke + b"\x00\x00\x00\x00\x01"
             if self.reject_next_write or not complete or not checksum_ok:
                 self.reject_next_write = False
-                status = bytes.fromhex("310030")  # documented rejected-apply status
-            else:
-                self.pib = self.staged
-                status = b"\x00\x00\x00"
+                grund = b"\x5d" if checksum_ok else b"\x30"
+                body = fertig + grund + (b"\x00\x5d\x00" if checksum_ok
+                                         else b"\x00\x44\x00")
+                return [self._confirm(dst, 0x12, body, b"\x31\x00" + grund)]
+            self.pib = self.staged
             self.staged = None
             self.write_token = None
             self.write_checksum = None
             self.staged_written.clear()
-            return [build_qca_vs0_frame(dst, self.mac_bytes, VS_MOD_OP_CNF, status)]
+            return [self._confirm(dst, 0x12, fertig + bytes(4))]
 
         return []
