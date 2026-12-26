@@ -198,7 +198,7 @@ def test_luecke16_fremdes_modell_wird_nach_erstem_chunk_abgebrochen():
     hp._src_mac = bytes.fromhex("020000000001")
     hp._open_hpav = hp._open_mx = Mock()
 
-    def _antwort(sock, frame, timeout, expected_src, stop_on, record):
+    def _antwort(sock, frame, timeout, expected_src, stop_on, record, **_kwargs):
         anfrage = frame[20:]
         op = anfrage[5]
         assert op == 0  # es darf nur gelesen, nichts geschrieben werden

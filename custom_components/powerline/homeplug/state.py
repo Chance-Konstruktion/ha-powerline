@@ -20,7 +20,7 @@ from .const import (
     _LOGGER,
     _locked,
 )
-from .frames import build_mx_frame, mac_to_bytes
+from .frames import build_mx_frame, mac_to_bytes, mx_echoes
 from .fritz import AVM_PIB_SIZE, FRITZ_LED_OFFSETS, FRITZ_LED_OFF, FRITZ_LED_ON
 from .parsers import parse_mx_get_param_cnf
 
@@ -166,7 +166,8 @@ class StateMixin:
                                payload=struct.pack("<H", param_id))
         for mmtype, src, data in self._send_recv(
                 self._sock_mx, frame, timeout, expected_src=mac,
-                stop_on=frozenset((MX_GET_PARAM_CNF,))):
+                stop_on=frozenset((MX_GET_PARAM_CNF,)),
+                match=mx_echoes(frame)):
             if mmtype != MX_GET_PARAM_CNF:
                 continue
             val = parse_mx_get_param_cnf(data)

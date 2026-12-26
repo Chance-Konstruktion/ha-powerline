@@ -994,7 +994,7 @@ class TestRestart(TestCase):
         sent = {}
 
         def fake_send_recv(sock, frame, timeout=2.0, expected_src=None,
-                           stop_on=None):
+                           stop_on=None, **_kwargs):
             sent["frame"] = frame
             return [(_MODULE.VS_RS_DEV_CNF, self.MAC, b"")]
 

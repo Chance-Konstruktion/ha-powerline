@@ -17,6 +17,9 @@ class VirtualSocket:
         self.bound = None
         self.closed = False
         self.incoming: deque[bytes] = deque()
+        # Antworten, die ein Test auf "verspaetet" hält, bis der nächste
+        # Rahmen gesendet wird (siehe VirtualBus.transmit).
+        self.held: list[bytes] = []
 
     def bind(self, address) -> None:
         self.bound = address
@@ -71,6 +74,15 @@ class VirtualBus:
         self.sockets: list[VirtualSocket] = []
         self.truncate_all_replies = False
         self.duplicate_next_reply = False
+        # Störmodi für #35, je Profil:
+        #   duplicates – dieselbe Bestätigung kommt zweimal sofort (doppelt)
+        #   delayed    – jede Bestätigung kommt sofort und zusätzlich noch
+        #                einmal im Fenster des nächsten Auftrags: die
+        #                verspätete Antwort auf den abgelaufenen Auftrag
+        #                landet dort vor der frischen (verspaetet)
+        # beides = beide Mengen gesetzt.
+        self.duplicates: set = set()
+        self.delayed: set = set()
 
     def socket_module(self) -> VirtualSocketModule:
         """Return a module-scoped socket facade for homeplug._base."""
@@ -87,11 +99,18 @@ class VirtualBus:
 
     def transmit(self, endpoint: VirtualSocket, frame: bytes) -> None:
         self.requests.append((endpoint.ethertype, frame))
+        # Antworten auf schon abgelaufene Aufträge kommen erst jetzt an, vor
+        # der Antwort auf den Rahmen, der diesen Versand ausgelöst hat.
+        while endpoint.held:
+            endpoint.incoming.append(endpoint.held.pop(0))
         for profile in self.profiles:
             for reply in profile.handle(endpoint.ethertype, frame):
                 if self.truncate_all_replies:
                     reply = reply[:16]  # shorter than Ethernet + MMTYPE
-                endpoint.incoming.append(reply)
+                for _nr in range(2 if profile in self.duplicates else 1):
+                    endpoint.incoming.append(reply)
+                if profile in self.delayed:
+                    endpoint.held.append(reply)
                 if self.duplicate_next_reply:
                     endpoint.incoming.append(reply)
                     self.duplicate_next_reply = False

@@ -18,6 +18,7 @@ from custom_components.powerline.homeplug.const import (
     MX_APPLY_REQ,
     MX_DISCOVER_CNF,
     MX_DISCOVER_REQ,
+    MX_ERROR_CNF,
     MX_GET_PARAM_CNF,
     MX_GET_PARAM_REQ,
     MX_NW_INFO_CNF,
@@ -74,6 +75,8 @@ class BroadcomAv1000(AdapterProfile):
         self.led_on = False
         self.power_saving = False
         self.qos = "internet"
+        # Diesen Set Parameter mit 0xA069 ablehnen (Schalter fuer #35).
+        self.reject_next_set: int | None = None
 
     def handle(self, ethertype: int, frame: bytes) -> list[bytes]:
         if not self.accepts(frame):
@@ -86,18 +89,23 @@ class BroadcomAv1000(AdapterProfile):
 
         if ethertype != ETHERTYPE_MEDIAXTREAM:
             return []
+        # Das SeqNum-Byte ist antraglokal und wird in der Bestaetigung
+        # zurueckgespiegelt (Mitschnitt-Beleg: tl-pa7017-v4.json,
+        # variable_fields "mediaxtream_sequence": copy-from-request).
+        seq = frame[22]
         request = frame[23:]
 
         if mmtype == MX_DISCOVER_REQ:
             model = b"TP-Link TL-PA7017"
             return [build_mx_frame(
-                dst, self.mac_bytes, MX_DISCOVER_CNF,
+                dst, self.mac_bytes, MX_DISCOVER_CNF, seq=seq,
                 payload=b"\x01" + bytes((len(model),)) + model,
             )]
 
         if mmtype == MX_NW_STATS_REQ:
             rates = b"\x01" + self.peer_bytes + struct.pack("<HH", 413, 400)
-            return [build_mx_frame(dst, self.mac_bytes, MX_NW_STATS_CNF, payload=rates)]
+            return [build_mx_frame(dst, self.mac_bytes, MX_NW_STATS_CNF, seq=seq,
+                                   payload=rates)]
 
         if mmtype == MX_NW_INFO_REQ:
             # One 19-byte network record (see parse_mx_nw_info_cnf):
@@ -112,7 +120,8 @@ class BroadcomAv1000(AdapterProfile):
                 + bytes((0, 0, 0))           # kind, coordinating count, status
             )
             payload = b"\x01" + network + self.peer_bytes
-            return [build_mx_frame(dst, self.mac_bytes, MX_NW_INFO_CNF, payload=payload)]
+            return [build_mx_frame(dst, self.mac_bytes, MX_NW_INFO_CNF, seq=seq,
+                                   payload=payload)]
 
         if mmtype == MX_GET_PARAM_REQ:
             if len(request) < 2:
@@ -122,7 +131,8 @@ class BroadcomAv1000(AdapterProfile):
             if value is None:
                 return []
             payload = b"\x01" + struct.pack("<H", len(value)) + value
-            return [build_mx_frame(dst, self.mac_bytes, MX_GET_PARAM_CNF, payload=payload)]
+            return [build_mx_frame(dst, self.mac_bytes, MX_GET_PARAM_CNF, seq=seq,
+                                   payload=payload)]
 
         if mmtype == MX_SET_PARAM_REQ:
             if len(request) < 5:
@@ -133,6 +143,9 @@ class BroadcomAv1000(AdapterProfile):
             value = request[5:5 + width * count]
             if width == 0 or len(value) != width * count:
                 return []
+            if self.reject_next_set is not None and param_id == self.reject_next_set:
+                self.reject_next_set = None
+                return [build_mx_frame(dst, self.mac_bytes, MX_ERROR_CNF, seq=seq)]
             if param_id == PARAM_QOS_PRIORITY_MAP:
                 # The documented Broadcom QoS operation has no Apply step.
                 self.params[param_id] = value
@@ -142,7 +155,7 @@ class BroadcomAv1000(AdapterProfile):
                         break
             else:
                 self.pending[param_id] = value
-            return [build_mx_frame(dst, self.mac_bytes, MX_SET_PARAM_CNF)]
+            return [build_mx_frame(dst, self.mac_bytes, MX_SET_PARAM_CNF, seq=seq)]
 
         if mmtype == MX_APPLY_REQ:
             self.params.update(self.pending)
@@ -151,6 +164,6 @@ class BroadcomAv1000(AdapterProfile):
             self.power_saving = bool(struct.unpack("<H", standby[:2])[0] & 0x8000)
             led = self.params[PARAM_LED_OPTIONS]
             self.led_on = bool(len(led) >= 4 and led[3] & 0x10)
-            return [build_mx_frame(dst, self.mac_bytes, MX_APPLY_CNF)]
+            return [build_mx_frame(dst, self.mac_bytes, MX_APPLY_CNF, seq=seq)]
 
         return []

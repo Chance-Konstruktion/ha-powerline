@@ -43,7 +43,7 @@ def adapter(monkeypatch, before, fault=None):
     monkeypatch.setattr(fritz1220.secrets, "token_bytes", lambda n: TOKEN)
     ops, written = [], bytearray()
 
-    def respond(sock, frame, timeout, expected_src, stop_on, record):
+    def respond(sock, frame, timeout, expected_src, stop_on, record, **_kwargs):
         assert not record and expected_src == MAC
         assert frame[:20] == DST + SRC + bytes.fromhex("88e100b0a000b052")
         request = frame[20:]
