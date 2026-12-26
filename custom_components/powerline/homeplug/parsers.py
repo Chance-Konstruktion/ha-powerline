@@ -93,6 +93,7 @@ def parse_mx_nw_info_cnf(data: bytes) -> dict:
         return result
 
     num_nw = payload[0]; p = 1
+    result["num_networks"] = num_nw
     record_size = mx_nw_record_size(payload)
     for i in range(num_nw):
         if p + record_size > len(payload):
